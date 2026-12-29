@@ -73,6 +73,7 @@ import { GoogleDriveService, DriveAuthError } from '../services/googleDriveServi
 import { usePersistedState } from '../utils/uiPrefs';
 import { itemPath, kindLabel, orderedItems, playItems } from '../utils/playlist';
 import { youtubeId } from '../utils/youtube';
+import HeaderButton from '../components/HeaderButton';
 import TextSizeControl from '../components/TextSizeControl';
 import ScriptDialog from '../components/ScriptDialog';
 
@@ -918,6 +919,9 @@ export const HomeScreen: React.FC = () => {
     const article = articles.find(a => a.id === id);
     if (article && !article.nextReviewDate && !article.reviewInterval) {
       await cycleReviewInterval('article', id);
+      await updateLastAccessed(id);
+      navigate(`/learn/${id}`, { state: { notice: '내일 다시 볼 수 있게 복습을 예약했습니다. 대본 목록의 ‘메뉴’에서 바꿀 수 있습니다.' } });
+      return;
     }
     await updateLastAccessed(id);
     navigate(`/learn/${id}`);
@@ -1218,7 +1222,7 @@ export const HomeScreen: React.FC = () => {
                   {!managementMode && (
                     <Box sx={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
                       {isDue(article.nextReviewDate) && <Button size="small" color="success" startIcon={<DoneAllIcon />} onClick={() => void finishReview('article', article.id, article.reviewInterval)}>복습 완료</Button>}
-                      <IconButton onClick={e => setRowMenu({ kind: 'article', id: article.id, anchor: e.currentTarget })} aria-label={`${article.title} 메뉴`}><MoreIcon /></IconButton>
+                      <HeaderButton label="메뉴" hint={`${article.title} 메뉴`} onClick={e => setRowMenu({ kind: 'article', id: article.id, anchor: e.currentTarget })}><MoreIcon /></HeaderButton>
                     </Box>
                   )}
                 </ListItem>
@@ -1296,15 +1300,13 @@ export const HomeScreen: React.FC = () => {
                         <>
                           {isDue(aa.nextReviewDate) && <Button size="small" color="success" startIcon={<DoneAllIcon />} onClick={() => void finishReview('audio', aa.id, aa.reviewInterval)}>복습 완료</Button>}
                           {/* 넓은 화면에서는 자주 쓰는 두 가지를 바로 노출 — Shift+클릭 범위 삭제 유지 */}
-                          <Tooltip title={savedDeckIds.has(aa.id) ? '저장함에서 빼기' : '저장함에 담기'}>
-                            <IconButton size="small" sx={{ display: { xs: 'none', md: 'inline-flex' } }} color={savedDeckIds.has(aa.id) ? 'primary' : 'default'} aria-label={savedDeckIds.has(aa.id) ? '저장함에서 빼기' : '저장함에 담기'} onClick={() => handleToggleSaveDeck(aa.id, aa.title, 0)}>
-                              {savedDeckIds.has(aa.id) ? <Bookmark fontSize="small" /> : <BookmarkBorder fontSize="small" />}
-                            </IconButton>
-                          </Tooltip>
-                          <Tooltip title="삭제 (Shift+클릭: 범위 삭제)">
-                            <IconButton size="small" sx={{ display: { xs: 'none', md: 'inline-flex' } }} aria-label="삭제" onClick={e => handleDeleteAudioArticle(aa.id, e)}><DeleteIcon fontSize="small" /></IconButton>
-                          </Tooltip>
-                          <IconButton onClick={e => setRowMenu({ kind: 'audio', id: aa.id, anchor: e.currentTarget })} aria-label={`${aa.title} 메뉴`}><MoreIcon /></IconButton>
+                          <Box sx={{ display: { xs: 'none', md: 'flex' } }}>
+                            <HeaderButton label="담기" hint={savedDeckIds.has(aa.id) ? '저장함에서 빼기' : '저장함에 담기'} pressed={savedDeckIds.has(aa.id)} onClick={() => handleToggleSaveDeck(aa.id, aa.title, 0)}>
+                              {savedDeckIds.has(aa.id) ? <Bookmark /> : <BookmarkBorder />}
+                            </HeaderButton>
+                            <HeaderButton label="삭제" hint="삭제 (Shift+클릭: 범위 삭제)" onClick={e => handleDeleteAudioArticle(aa.id, e)}><DeleteIcon /></HeaderButton>
+                          </Box>
+                          <HeaderButton label="메뉴" hint={`${aa.title} 메뉴`} onClick={e => setRowMenu({ kind: 'audio', id: aa.id, anchor: e.currentTarget })}><MoreIcon /></HeaderButton>
                         </>
                       )}
                     </Box>
@@ -1331,7 +1333,7 @@ export const HomeScreen: React.FC = () => {
                       </ListItemButton>
                       <Box sx={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
                         {isDue(sd.nextReviewDate) && <Button size="small" color="success" startIcon={<DoneAllIcon />} onClick={() => void finishReview('subdeck', sd.id, sd.reviewInterval)}>복습 완료</Button>}
-                        <IconButton onClick={e => setRowMenu({ kind: 'subdeck', id: sd.id, anchor: e.currentTarget })} aria-label={`${sd.title} 메뉴`}><MoreIcon /></IconButton>
+                        <HeaderButton label="메뉴" hint={`${sd.title} 메뉴`} onClick={e => setRowMenu({ kind: 'subdeck', id: sd.id, anchor: e.currentTarget })}><MoreIcon /></HeaderButton>
                       </Box>
                     </ListItem>
                   ))}

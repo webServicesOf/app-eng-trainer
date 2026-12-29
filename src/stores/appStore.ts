@@ -371,7 +371,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
     try {
       console.log('[loadAudioArticles] START');
       // Try index-based loading first (1 file download vs N)
-      const summaries = await drive.loadIndex();
+      // 쓰기 큐를 거쳐 읽는다 — 방금 나온 학습 화면의 위치 저장이 끝나기 전의 옛 목록으로 덮지 않도록
+      const summaries = await enqueueIndexWrite(() => drive.loadIndex());
       console.log('[loadAudioArticles] loadIndex result:', summaries ? `${summaries.length} summaries` : 'null');
       if (summaries && summaries.length > 0) {
         const existingArticles = get().audioArticles;
@@ -476,7 +477,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
     const drive = getDriveService(get().accessToken);
     if (!drive) return;
     try {
-      const playlists = await drive.loadPlaylists();
+      const playlists = await enqueueIndexWrite(() => drive.loadPlaylists());
       if (playlists && !get().playlistsDirty) set({ playlists });
     } catch { /* non-critical */ }
   },
@@ -708,17 +709,6 @@ export const useAppStore = create<AppStore>((set, get) => ({
         if (!audioIds.has(sd.parentId)) {
           await localDB.deleteSubDeck(sd.id);
         }
-      }
-
-      // 삭제된 영상이 플레이리스트에 남아있으면 로드 시 자동 정리 ("(삭제된 영상)" 표기 방지)
-      const currentPlaylists = get().playlists;
-      const cleanedPlaylists = currentPlaylists.map(p => ({
-        ...p,
-        articleIds: p.articleIds.filter(aid => audioIds.has(aid)),
-        lastArticleId: p.lastArticleId && !audioIds.has(p.lastArticleId) ? undefined : p.lastArticleId,
-      }));
-      if (cleanedPlaylists.some((p, i) => p.articleIds.length !== currentPlaylists[i].articleIds.length)) {
-        get().setPlaylists(cleanedPlaylists);
       }
 
       const subDecks = await localDB.getSubDecks();

@@ -1109,7 +1109,14 @@ const AudioLearningScreen: React.FC = () => {
   }, [videoId, stopYouTubePolling]);
 
   const ready = !!article && audioLoaded;
-  useEffect(() => { if (ready) titleRef.current?.focus({ preventScroll: true }); }, [ready]); // 낭독기·키보드가 이 화면에서 시작하도록
+
+  const showButtonsRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (!ready) return;
+    // 설정 창이 완전히 닫힌 뒤 옮긴다 — 닫히는 동안에는 창이 초점을 다시 가져간다
+    const t = setTimeout(() => (minimalMode ? showButtonsRef.current : titleRef.current)?.focus({ preventScroll: true }), minimalMode ? 350 : 0);
+    return () => clearTimeout(t);
+  }, [ready, minimalMode]); // 낭독기·키보드가 이 화면에서 시작하도록
 
   if (!article || !audioLoaded) {
     return (
@@ -1137,70 +1144,13 @@ const AudioLearningScreen: React.FC = () => {
         overflow: 'hidden',
       }}
     >
-      {/* Top Bar: home + title + chips + toggle buttons */}
-      {!minimalMode && <Paper
-        elevation={2}
-        sx={{
-          p: { xs: 1, sm: 1.5 },
-          mb: 1,
-          display: 'flex',
-          flexDirection: { xs: 'column', md: 'row' },
-          justifyContent: 'space-between',
-          alignItems: { xs: 'stretch', md: 'center' },
-          gap: { xs: 0.5, md: 0 },
-          flexShrink: 0,
-        }}
-      >
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-            <IconButton
-              onClick={() => navigate('/')}
-              color="primary"
-              aria-label="홈으로"
-            >
-              <Home />
-            </IconButton>
-          </Box>
-
-          <Stack direction="row" spacing={0.5} alignItems="center">
-            <HeaderButton label="가리기" hint={isBlindMode ? '글자 보이기' : '글자 가리고 듣기'} pressed={isBlindMode} onClick={() => setIsBlindMode(!isBlindMode)}>
-              {isBlindMode ? <VisibilityOff /> : <Visibility />}
-            </HeaderButton>
-            <HeaderButton label="저장" hint={isSaved ? '저장한 문장에서 빼기' : '이 문장 저장'} pressed={isSaved} onClick={() => void handleSaveSentence()}>
-              {isSaved ? <Bookmark /> : <BookmarkBorder />}
-            </HeaderButton>
-            <HeaderButton label="설정" hint="학습 설정" onClick={(e) => setSettingsAnchorEl(e.currentTarget)}><Settings /></HeaderButton>
-          </Stack>
-        </Box>
-
-        <Stack spacing={0.5} sx={{ flex: 1, minWidth: 0 }}>
-          {/* 1행: 제목 (truncate). 2행: 정보 칩 — 제목 길이와 무관하게 위치 고정 */}
-          <Typography
-            variant="h6"
-            component="h1"
-            tabIndex={-1}
-            ref={titleRef}
-            sx={{
-              outline: 'none',
-              fontSize: { xs: '0.9rem', sm: '1.1rem' },
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-              minWidth: 0,
-            }}
-          >
-            {article.title}
-          </Typography>
-          <Stack direction="row" alignItems="center" spacing={{ xs: 0.5, sm: 1 }} flexWrap="wrap" useFlexGap>
-            <Typography variant="caption" color="text.secondary">{currentIndex} / {article.sentences.length} 문장</Typography>
-            {playlistNav && (
-              <Chip
-                label={`▶ ${playlistNav.name} ${playlistNav.pos + 1}/${playlistNav.total}`}
-                size="small"
-                color="warning"
-                variant="outlined"
-              />
-            )}
+      {/* 상단: 대본 학습 화면과 같은 배치 */}
+      {!minimalMode && <Paper elevation={2} sx={{ p: 1, mb: 1, display: 'flex', alignItems: 'center', gap: 0.5, flexShrink: 0 }}>
+        <IconButton onClick={() => navigate('/')} aria-label="홈으로"><Home /></IconButton>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography component="h1" noWrap tabIndex={-1} ref={titleRef} sx={{ outline: 'none', fontWeight: 700, fontSize: { xs: '0.95rem', sm: '1.1rem' } }}>{article.title}</Typography>
+          <Stack direction="row" alignItems="center" spacing={0.5} flexWrap="wrap" useFlexGap>
+            <Typography variant="caption" color="text.secondary">{currentIndex} / {article.sentences.length} 문장{playlistNav && ` · ${playlistNav.name} ${playlistNav.pos + 1}/${playlistNav.total}`}</Typography>
             {article.exprs && article.exprs.length > 0 && (
               <Chip
                 label={`#${article.exprs[0].surface}${article.exprs.length > 1 ? ` +${article.exprs.length - 1}` : ''}`}
@@ -1210,7 +1160,14 @@ const AudioLearningScreen: React.FC = () => {
               />
             )}
           </Stack>
-        </Stack>
+        </Box>
+        <HeaderButton label="가리기" hint={isBlindMode ? '글자 보이기' : '글자 가리고 듣기'} pressed={isBlindMode} onClick={() => setIsBlindMode(!isBlindMode)}>
+          {isBlindMode ? <VisibilityOff /> : <Visibility />}
+        </HeaderButton>
+        <HeaderButton label="저장" hint={isSaved ? '저장한 문장에서 빼기' : '이 문장 저장'} pressed={isSaved} onClick={() => void handleSaveSentence()}>
+          {isSaved ? <Bookmark /> : <BookmarkBorder />}
+        </HeaderButton>
+        <HeaderButton label="설정" hint="학습 설정" onClick={(e) => setSettingsAnchorEl(e.currentTarget)}><Settings /></HeaderButton>
       </Paper>}
 
       {/* 표현 태그 전체 리스트 Popover */}
@@ -1235,6 +1192,7 @@ const AudioLearningScreen: React.FC = () => {
       {/* Settings Popover */}
       <Popover
         open={settingsOpen}
+        disableRestoreFocus={minimalMode} // 돌아갈 버튼이 사라지므로 ‘버튼 보이기’에 초점을 둔다
         anchorEl={settingsAnchorEl}
         onClose={() => setSettingsAnchorEl(null)}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
@@ -1347,12 +1305,12 @@ const AudioLearningScreen: React.FC = () => {
         {/* 최소 노출 해제 — 유일하게 남는 버튼. zIndex 2 = 영상 클릭 오버레이(1) 위 */}
         {minimalMode && (
           <Button
-            autoFocus
+            ref={showButtonsRef}
             variant="outlined"
             size="small"
             startIcon={<FullscreenExit />}
             onClick={() => setMinimalMode(false)}
-            sx={{ position: 'absolute', top: 8, right: 8, zIndex: 2, bgcolor: 'background.paper' }}
+            sx={{ alignSelf: 'flex-end', flexShrink: 0, mt: 1, mr: 1 }}
           >
             버튼 보이기
           </Button>

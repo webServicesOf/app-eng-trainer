@@ -172,14 +172,14 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
         )}
         <TextField
           multiline
-          minRows={fullScreen ? 6 : 7}
-          maxRows={fullScreen ? 10 : 12}
+          minRows={ready ? 3 : fullScreen ? 6 : 7}
+          maxRows={ready ? 5 : fullScreen ? 10 : 12}
           fullWidth
           autoFocus
           label="영어 대본"
           placeholder={'여기에 영어 글을 붙여넣으세요.\n유튜브 스크립트, 자막 파일, 해석이 섞인 글도 그대로 넣으면 됩니다.'}
           value={text}
-          onChange={e => setText(e.target.value)}
+          onChange={e => { setText(e.target.value); setError(''); }}
           onDrop={e => { const f = e.dataTransfer.files?.[0]; if (f) { e.preventDefault(); void loadFile(f); } }}
           slotProps={{ inputLabel: { shrink: true } }}
           sx={{ mt: 1 }}
@@ -225,7 +225,7 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
                   <ToggleButton value="line">한 줄에 한 문장</ToggleButton>
                 </ToggleButtonGroup>
               </Box>
-              <Box component="ol" sx={{ m: 0, pl: 4, maxHeight: 220, overflowY: 'auto', border: 1, borderColor: 'divider', borderRadius: 1, py: 1, pr: 1 }}>
+              <Box component="ol" sx={{ m: 0, pl: 4, maxHeight: { xs: 260, sm: 'max(200px, 34dvh)' }, overflowY: 'auto', border: 1, borderColor: 'divider', borderRadius: 1, py: 1, pr: 1 }}>
                 {preview.map(s => (
                   <Box component="li" key={s.index} sx={{ mb: 0.75, position: 'relative', pr: 7, '&::marker': { color: 'text.secondary', fontSize: '0.8rem' } }}>
                     <Typography variant="body2" sx={removed.has(s.index) ? { textDecoration: 'line-through', color: 'text.secondary' } : undefined}>{s.speaker && <b>{s.speaker}: </b>}{s.text}</Typography>

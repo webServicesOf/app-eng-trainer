@@ -4,7 +4,7 @@ import {
   IconButton, LinearProgress, Snackbar, List, ListItem, ListItemText, MenuItem, Paper, Popover, Slider, Switch, TextField, Tooltip, Typography,
 } from '@mui/material';
 import { Bookmark, BookmarkBorder, Edit, Home, OpenInNew, Settings, Visibility, VisibilityOff } from '@mui/icons-material';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Article } from '../types';
 import { useAppStore, useLearningStore } from '../stores/appStore';
 import { itemPath, kindLabel, playItems, playlistNavOf } from '../utils/playlist';
@@ -58,7 +58,8 @@ const SentenceLearningScreen: React.FC = () => {
     [playlists, playlistId, audioArticles, storeArticles, id],
   );
   useEffect(() => { if (playlistId && id) void setPlaylistCursor(playlistId, id); }, [playlistId, id, setPlaylistCursor]);
-  const [notice, setNotice] = useState('');
+  const location = useLocation();
+  const [notice, setNotice] = useState((location.state as { notice?: string } | null)?.notice || '');
   const titleRef = useRef<HTMLHeadingElement | null>(null);
   const loaded = !!article;
   useEffect(() => { if (loaded) titleRef.current?.focus({ preventScroll: true }); }, [loaded]); // 낭독기·키보드가 이 화면에서 시작하도록
@@ -111,7 +112,8 @@ const SentenceLearningScreen: React.FC = () => {
     document.addEventListener('visibilitychange', onHide);
     return () => {
       document.removeEventListener('visibilitychange', onHide);
-      void persist(true).finally(resetLearningState);
+      void persist(true); // 위치는 첫 await 전에 읽으므로 바로 초기화해도 된다
+      resetLearningState(); // 저장이 끝난 뒤에 초기화하면 새로 연 화면의 위치를 1로 되돌린다
       speechService.stop();
     };
   }, [id, resetLearningState, savePosition]);
@@ -387,7 +389,7 @@ const SentenceLearningScreen: React.FC = () => {
         <DialogActions><Button onClick={() => setHiddenOpen(false)}>닫기</Button></DialogActions>
       </Dialog>
 
-      <Snackbar open={!!notice} autoHideDuration={3000} onClose={(_, r) => r !== 'clickaway' && setNotice('')} message={notice} sx={{ bottom: { xs: 104, sm: 104 }, pointerEvents: 'none' }} />
+      <Snackbar open={!!notice} autoHideDuration={notice.length > 20 ? 6000 : 3000} onClose={(_, r) => r !== 'clickaway' && setNotice('')} message={notice} sx={{ bottom: { xs: 104, sm: 104 }, pointerEvents: 'none' }} />
 
       <ScriptDialog
         open={editOpen}
