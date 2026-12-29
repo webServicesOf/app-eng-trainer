@@ -429,3 +429,21 @@ test('이은 낱말의 모양을 바꾼다', () => {
   expect(swapWord([{ text: 'An icecream, icecreams.' }], 'icecream', 'ice-cream')[0].text).toBe('An ice-cream, icecreams.');
   expect(shown('My house-\nboat is old. The houseboat sank.')).toEqual(['My houseboat is old.', 'The houseboat sank.']);
 });
+
+test('시간표의 시각은 남기고 자막의 시간 표시만 지운다', () => {
+  const table = 'Saturday class schedule\n9:00\nWarm-up questions\n10:30\nRole play: at the airport';
+  expect(shown(table)).toEqual(['Saturday class schedule', '9:00 Warm-up questions', '10:30 Role play: at the airport']);
+  expect(parseScript(table, 'auto', { times: 'strip' }).rows.map(r => r.text)).toEqual(['Saturday class schedule', 'Warm-up questions', 'Role play: at the airport']);
+  expect(shown('The library will open at\n9:00\non weekdays and at\n10:30\non Saturdays.')).toEqual(['The library will open at 9:00 on weekdays and at 10:30 on Saturdays.']);
+  expect(shown('0:05\nso we went\n0:10\nto the sea\n0:15\ntoday')).toEqual(['so we went to the sea today']);
+  expect(shown('12:05\nso we went home\n12:09\nand slept')).toEqual(['so we went home and slept']);
+  expect(parseScript('12:05\nso we went home', 'auto').timed).toBe(false);
+});
+
+test('흔한 낱말끼리는 하이픈을 남기고, 한 줄에 한 문장에서는 줄을 잇지 않는다', () => {
+  expect(shown('We had a little get-\ntogether today.')).toEqual(['We had a little get-together today.']);
+  expect(shown('We ate a big break-\nfast today.')).toEqual(['We ate a big breakfast today.']);
+  expect(shown('i tried to call you but-\nbut the line was dead')).toEqual(['i tried to call you but-', 'but the line was dead']);
+  expect(parseScript('one infor-\nmation two', 'line').rows.map(r => r.text)).toEqual(['one infor-', 'mation two']);
+  expect(shown('See README.\nmd and class.sunny\n.com today.')).toEqual(['See README.md and class.sunny.com today.']);
+});

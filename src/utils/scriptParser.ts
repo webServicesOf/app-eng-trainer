@@ -17,6 +17,7 @@ export interface ParsedScript {
   rows: PreviewRow[];
   sentences: SentenceEntry[];
   timestampsRemoved: boolean;
+  timed: boolean; // 줄 앞에 시간이 있는 글 — 시간을 넣고 뺄 수 있게 한다
   translations: number; // 해석으로 붙인 문장 수
   noiseRemoved: boolean; // [Music] 같은 효과음 표시를 지웠다
   hyphenated: HyphenWord[]; // 줄 끝 하이픈에서 이어 붙인 낱말 — 틀릴 수 있어 화면에서 바꿀 수 있게 한다
@@ -225,21 +226,27 @@ const HYPHEN_PREFIX = /(?:^|\s)(?:[A-Z]|mid|post|pre|non|anti|pro|ex|all|trans|u
 const URL_TAIL = /(?:^|[\s(<])(?:https?:\/\/|www\.)\S*$|\S@\S*$/i;
 const TLD = /^\.?(?:com|org|net|edu|gov|kr|io|co|ai|app|uk|me|tv)\b/;
 const isUrlPiece = (t: string) => /^[^\s]*[@/][^\s]*|^[\w-]+\.[a-z]{2,}/i.test(t);
+// 양쪽이 모두 흔한 낱말이면 원래 하이픈을 쓰던 낱말로 본다(get-/together, much-/loved). 한 낱말로 굳은 짝은 뺀다
+const COMMON_HEADS = new Set('on get much well self long short high low old new full part real hard easy good best ever never open ice hand home blue red green black white dark light bright deep wide close near big small slow fast quick clean clear fresh free half mid one two three four five six seven eight nine ten first second third last next great little early late hot cold warm cool dry wet soft heavy strong sweet sour kind broken single double state world city family brother sister mother father time money work job book paper water sun rain wind snow fire air land sea tree sugar salt fat gluten milk meat health heart mind eye ear face hair head foot leg arm back front left right top bottom side middle user computer phone web data code test bug price cost risk award record prize peace love hate life death man woman child baby dog cat bird horse check sign log drop pick set follow break take make look build start stop run turn sit stand sing dance play show tell think read write eat drink sleep wake walk drive fly buy sell pay grown worn made done known seen'.split(' '));
+const COMMON_TAILS = new Set('loved together friendly based made making known paced year minute hour week month mile sized quality level specific related driven oriented call cold effective efficient minded headed handed haired eyed blown dried baked rich heavy saving consuming priced looking speaking working selling winning breaking changing building growing moving running lasting standing coming going paid used built needed awaited earned deserved kept lived educated dressed behaved done written spoken cooked cut grown fashioned term scale range distance depth round proof wide ready alone along down away style class cream fry clean key hot dark long high low deep fast slow hearted tempered sighted winded edged ended faced legged colored coloured flavored shaped rise front back side half part source end prem site premise'.split(' '));
+const SOLID_PAIRS = new Set('airproof backbreaking backdown backhanded backside birdcall bookmaking bookselling breakaway breakdown breakfast catcall easygoing everlasting fireproof fireside footback freestanding getaway haircut halfback handmade hardback headlong heartbreaking homemade homemaking homesite horseback landside latecoming legend lifelong lifesaving lightheaded lighthearted midrange moneysaving nearside nearsighted openhanded paperback papermaking peacemaking playback playmaking redheaded rainproof runaway runback seaside setback shortcoming shorthanded shortsighted showdown sidelong slowdown snowproof softhearted standalone sundown sunproof sunrise takeaway takedown timesaving topside turndown walkaway waterfront waterproof waterside website whiteback windproof workaway homecoming worldwide citywide kindhearted warmhearted coldhearted workaround turnaround'.split(' '));
 /** 줄 끝에서 잘린 낱말을 이은 결과. 이을 자리가 아니면 null */
 function glueWord(prev: string, next: string, spoken: boolean): string | null {
   const word = next.split(/\s/)[0];
   if (/^[A-Z]/.test(next)) return HYPHEN_PREFIX.test(prev) || HYPHEN_TAIL.test(word.toLowerCase()) ? prev + next : null;
   const echo = (prev.match(/([A-Za-z]+)-$/) || ['', ''])[1].toLowerCase();
-  if (echo && echo === word.toLowerCase().replace(/[^a-z]/g, '') && !/^(?:me|i|you|we|the|to|it)$/.test(echo)) return prev + next; // oh-/oh
+  if (echo === word.toLowerCase().replace(/[^a-z]/g, '') && /^(?:oh|ooh|ah|la|na|ha|he|hey|bye|no|yes|yeah|uh|hum|ding|knock|tick|choo|da|do|doo|sh|shh|wo|woo|woah|whoa|night|blah|chop|so)$/.test(echo)) return prev + next; // oh-/oh
+  if (echo && echo === word.toLowerCase().replace(/[^a-z]/g, '')) return null; // "you but- / but the line was dead"
   const pair = `${prev.split(/\s+/).pop()}${word}`;
   if (SPLIT_PAIR.test(pair)) return prev.slice(0, -1) + next;
   if (NEW_CLAUSE.test(next) || ENDED_WORD.test(prev)) return null;
   if (isUrlPiece(word)) return prev + next;
   if (/-/.test(word)) return prev + next; // up-/to-date, black-/and-white
   const head = (prev.match(/([A-Za-z]+)-$/) || ['', ''])[1].toLowerCase();
-  if (head && word.toLowerCase().startsWith(head)) return prev + next; // oh-/oh, bye-/bye
   if (/[A-Za-z]+-[A-Za-z]+-$/.test(prev)) return prev + next; // state-of-/the
-  const keep = !SUFFIX.test(word) && (HYPHEN_HEAD.test(prev) || (HYPHEN_TAIL.test(word) && !CLOSED_HEAD.test(prev)));
+  const plain = word.toLowerCase().replace(/[^a-z]+$/, '');
+  const compound = COMMON_HEADS.has(head) && COMMON_TAILS.has(plain);
+  const keep = !SUFFIX.test(word) && !SOLID_PAIRS.has(head + plain) && (compound || (HYPHEN_HEAD.test(prev) || (HYPHEN_TAIL.test(word) && !CLOSED_HEAD.test(prev))));
   if (keep) return prev + next;
   return spoken && !WORD_PIECE.test(prev) ? null : prev.slice(0, -1) + next; // 자막은 낱말 가운데서 줄을 바꾸지 않는다: "Listen to me- / please"
 }
@@ -254,6 +261,8 @@ function glue(prev: string, next: string, spoken: boolean): string | null {
     if (/\.$/.test(prev) ? TLD.test(next) : /^\.[a-z]{2,}/.test(next)) return prev + next;
   }
   if (/\d\s?[ap]\.$/i.test(prev) && /^m\./i.test(next)) return prev + next; // 7 a./m.
+  if (/[\w)]\.$/.test(prev) && /^(?:md|ya?ml|json|jsx?|tsx?|py|txt|pdf|csv|html?|css|png|jpe?g|zip|docx?|xlsx?|pptx?|mp[34])\b/.test(next)) return prev + next; // README./md
+  if (/[a-z\d]$/.test(prev) && /^\.(?:com|net|org|kr|co\.kr|io|edu|gov)\b/.test(next)) return prev + next; // class.sunny/.com
   if (/\bU\.$/.test(prev) && /^[SK]\./.test(next)) return prev + next;
   if (/[$₩€£]\d+\.$/.test(prev) && /^\d+[MBK]\b/.test(next)) return prev + next;
   if (/[A-Za-z]\/$/.test(prev) && !URL_TAIL.test(prev) && /^[A-Za-z]/.test(next)) return prev + next; // and/ or
@@ -302,12 +311,31 @@ function glueLines(src: string[], isSubtitle: boolean, stripTimes: boolean, word
   return out;
 }
 
+const seconds = (l: string) => (l.match(/\d{1,2}(?::\d{2})+/)?.[0] || '').split(':').reduce((n, x) => n * 60 + Number(x), 0);
+/** 수업 시간표·일정(9:00, 10:30 …)인지. 자막은 0:00 근처에서 시작하거나 몇 초 간격이라 5분 단위로 떨어지지 않는다 */
+function isTimetable(src: string[]): boolean {
+  const stamps = src.filter(l => LEADING_TIME.test(l));
+  if (stamps.some(l => /^\s*[[(]?\d{1,2}:\d{2}[:.,]\d/.test(l))) return false;
+  const at = stamps.map(seconds);
+  return at[0] >= 60 && at.every((t, i) => t % 5 === 0 && t < 24 * 60 && (!i || Math.abs(t - at[i - 1]) >= 10));
+}
+/** 시간표에서 시각만 있는 줄을 다음 줄의 일정과 한 줄로 만든다 */
+function joinTimetable(src: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < src.length; i++) {
+    const alone = LEADING_TIME.test(src[i]) && !src[i].replace(LEADING_TIME, '').trim();
+    const unfinished = NEVER_LAST.test((src[i - 1] || '').trim().split(/\s+/).pop() || '');
+    if (alone && !unfinished && /^\s*[A-Z]/.test(src[i + 1] || '')) { out.push('', `${src[i].trim()} ${src[i + 1].trim()}`, ''); i++; }
+    else if (!alone && LEADING_TIME.test(src[i]) && /^\s*[A-Z]/.test(src[i].replace(LEADING_TIME, ''))) out.push('', src[i], '');
+    else out.push(src[i]);
+  }
+  return out;
+}
 /** 시간이 따로 한 줄인 자막에서, 시간 바로 다음 줄이 "3:30. Bring two bags"처럼 시각으로 시작하면 대사다 */
 function keepSpokenTimes(src: string[]): string[] {
   const alone = (l: string) => LEADING_TIME.test(l) && !l.replace(LEADING_TIME, '').trim();
   const own = src.filter(alone).length;
   if (own < 2 || own < src.filter(l => LEADING_TIME.test(l)).length * 0.6) return src;
-  const seconds = (l: string) => (l.match(/\d{1,2}(?::\d{2})+/)?.[0] || '').split(':').reduce((n, x) => n * 60 + Number(x), 0);
   let stamped = false; // 바로 윗줄이 시간 표시였는지
   return src.map((l, i) => {
     if (!LEADING_TIME.test(l)) { stamped = false; return l; }
@@ -320,19 +348,20 @@ function keepSpokenTimes(src: string[]): string[] {
 }
 
 /** 대본 창에서 이미 저장한 대본을 고칠 때는 아무 줄도 자동으로 빼지 않는다 */
-interface ParseOptions { editing?: boolean; speakers?: string[] }
+interface ParseOptions { editing?: boolean; speakers?: string[]; times?: 'keep' | 'strip' }
 
 /** 붙여넣은 대본(일반 글·유튜브 스크립트·SRT/VTT·영한 대역)을 학습 문장으로 바꾼다. */
-export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = false, speakers = [] }: ParseOptions = {}): ParsedScript {
+export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = false, speakers = [], times }: ParseOptions = {}): ParsedScript {
   const pasted = raw.replace(/\r\n?/g, '\n').replace(/[\u200b\ufeff]/g, '').replace(/\u00a0/g, ' ').split('\n');
   const isSubtitle = !editing && pasted.some(l => CUE_TIMING.test(l));
   const filled = pasted.filter(l => l.trim()).length;
   // "7:30 is too early." 같은 문장을 지키기 위해, 시간으로 시작하는 줄이 2개 이상일 때만 시간 표시로 본다
   const timedLines = pasted.filter(l => LEADING_TIME.test(l)).length;
-  const stripTimes = !editing && !isSubtitle && timedLines >= 2 && timedLines >= filled * 0.2;
+  const timed = !editing && !isSubtitle && timedLines >= 2 && timedLines >= filled * 0.2;
+  const stripTimes = timed && (times ? times === 'strip' : !isTimetable(pasted));
   const spoken = isSubtitle || stripTimes; // 자막은 줄이 말 중간에서 끊긴다
   const hyphenated: HyphenWord[] = [];
-  const src = editing ? pasted : glueLines(stripTimes ? keepSpokenTimes(pasted) : pasted, isSubtitle, stripTimes, hyphenated);
+  const src = timed && !stripTimes ? joinTimetable(pasted) : editing || mode === 'line' ? pasted : glueLines(stripTimes ? keepSpokenTimes(pasted) : pasted, isSubtitle, stripTimes, hyphenated);
   const headerLines = src.filter(l => EMAIL_HEADER.test(l.replace(/^[>\s]+/, ''))).length;
   const pagePrefixes = src.filter(l => PAGE_PREFIX.test(l.trim())).length;
   const speakerOf = (l: string) => {
@@ -587,6 +616,7 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
     sentences: toSentences(rows),
     timestampsRemoved: spoken,
     translations: drafts.filter(d => d.memo).length,
+    timed,
     noiseRemoved,
     hyphenated,
     noPunctuation: unpunctuated && !oneLineOneSentence && drafts.length > 1,
