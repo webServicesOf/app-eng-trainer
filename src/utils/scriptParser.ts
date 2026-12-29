@@ -33,6 +33,7 @@ const MUSIC_CUE = /^\s*[♪♫].*\b(?:music|playing|theme|jingle|instrumental)\b
 // 글과 함께 복사되지만 학습할 문장이 아닌 줄
 const EMAIL_HEADER = /^(?:From|Sent|To|Cc|Bcc|Subject|Date|Reply-To):\s/i;
 const MONTH = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\.?';
+const MONTH_END = new RegExp(`\\b${MONTH}$`, 'i');
 const FURNITURE = [
   /^(?:show )?transcript$/i, /^(?:\.{3}|…)?\s*(?:show )?(?:less|more)$/i, /^search (?:in video|transcript)$/i, /^get outlook for \w+$/i, /^https?:\/\/\S+$/i,
   /^this (?:e-?mail|message)\b.*\b(?:confidential|privileged|intended)\b/i, /^(?:introduction|conclusion)$/i, /^(?:간략히|더보기)$/, /^(?:\d+\s?절|후렴|간주|전주)$/,
@@ -54,14 +55,15 @@ const SPEAKER = /^([A-Z][A-Za-z.'’]*(?: [A-Z][A-Za-z.'’]*){0,2}|[A-Z]):\s+(?
 const NOT_SPEAKER = /^(?:notes?|warning|tips?|ps|example|remember|vocabulary|question|answer|summary|read more|image caption|image source|date|time|place|when|where|location|venue|address|phone|email|subject|dress code|price|cost|hours|menu|total|subtotal|tax|tip|photo|related|source|credit)$/i;
 const QA = /^([QA])[.)]\s+(?=\S)/;
 const BULLET = /^\s*(?:(?:[-*•–—]|\d{1,3}[.)])\s+|[①-⑳❶-❿]\s*)/;
+const NUMBERED = /^\s*(\d{1,3})[.)]\s+/;
 const ABBREVIATIONS = new Set([
   'mr', 'mrs', 'ms', 'dr', 'prof', 'sr', 'jr', 'st', 'vs', 'etc', 'e.g', 'i.e', 'inc', 'ltd', 'co', 'corp',
   'no', 'vol', 'fig', 'approx', 'dept', 'est', 'gen', 'gov', 'sen', 'rep', 'jan', 'feb', 'mar', 'apr', 'jun',
   'jul', 'aug', 'sep', 'sept', 'oct', 'nov', 'dec', 'a.m', 'p.m', 'ph.d',
-  'hr', 'hrs', 'min', 'mins', 'sec', 'secs', 'lb', 'lbs', 'oz', 'ft', 'rm', 'apt', 'mt',
+  'hr', 'hrs', 'min', 'mins', 'sec', 'secs', 'lb', 'lbs', 'oz', 'ft', 'rm', 'apt', 'mt', 'p', 'pp',
 ]);
 // 'no.'·'mar.'처럼 일반 단어이기도 한 약어 — 뒤에 숫자가 올 때만 약어로 본다
-const NUMERIC_ABBREVIATIONS = new Set(['no', 'mar', 'fig', 'vol', 'co', 'rep', 'gen', 'est', 'dec', 'jun', 'sep']);
+const NUMERIC_ABBREVIATIONS = new Set(['p', 'pp', 'no', 'mar', 'fig', 'vol', 'co', 'rep', 'gen', 'est', 'dec', 'jun', 'sep']);
 // 문장 끝에도 자주 오는 약어 — 뒤가 대문자면 문장이 끝난 것으로 본다
 const MAY_END_SENTENCE = new Set(['a.m', 'p.m', 'etc', 'inc', 'ltd', 'corp', 'ph.d', 'jr', 'sr', 'hr', 'hrs', 'min', 'mins', 'sec', 'secs', 'lb', 'lbs', 'oz', 'ft']);
 // "the U.S. Department"와 "in the U.S. The …"를 가르는 문장 첫 단어
@@ -70,7 +72,7 @@ const SENTENCE_STARTER = /^["'“‘(]?(?:The|An?|It|He|She|We|They|I|You|My|Our
 
 // 문장 가운데서는 대문자로 쓰지 않는 낱말 — 앞줄에 마침표가 없어도 새 문장이다
 const CLOSING = /^(?:thanks|thank you|best|best wishes|regards|(?:kind|best|warm) regards|sincerely|cheers|love)[.!]?$/i; // 편지 맺음말
-const ALWAYS_STARTS = /^["“‘(]?(?:He|She|We|They|You|It|My|Our|His|Her|Their|This|That|These|Those|There|Then|But|And|So|Or|If|When|While|After|Before|However|What|Why|How|Who|Where|Please|Could|Can|Would|Do|Did|Is|Are|Let|Let's|Thanks|Thank|Sorry)\b/;
+const ALWAYS_STARTS = /^["“‘(]?(?:He|She|We|They|You|It|My|Our|His|Her|Their|This|That|These|Those|There|Then|But|And|So|Or|If|When|While|After|Before|However|What|Why|How|Who|Where|Please|Could|Can|Would|Do|Did|Is|Are|Let|Let's|Thanks|Thank|Sorry|The|An|In|On|At|For|To|With|Some|All|Now|Yes|No(?!\.\s*\d))\b|^A (?=[a-z])/;
 
 const count = (s: string, re: RegExp) => (s.match(re) || []).length;
 const isKorean = (line: string) => count(line, /[가-힣]/g) > count(line, /[A-Za-z]/g);
@@ -123,9 +125,10 @@ export function splitSentences(text: string): string[] {
 
 const CLAUSE_START = /^(?:and|but|so|because|then|when|if|which|now|well|okay|ok|while|although|after|before|or)$/i;
 const SUBJECT_START = /^(?:i|i'm|i've|i'll|you|you're|we|we're|he|she|they|it|it's|there|there's|this|that's|let's|here's|what|how|where)$/i;
-const NEVER_LAST = /^(?:the|an?|to|of|for|in|on|at|with|my|your|his|her|our|their|and|but|so|then|because|when|if|that|what|which|i|we|you|he|she|they|is|are|was|were|be|or|as|from|by|how|where|did|do|does|can|could|will|would|should|may|might|must|have|has|had|been|not|very|just|really|i'm|you're|we're|they're|don't|doesn't|didn't|can't|won't|let|even|near|into|about|than|between|through|during|without|around|any|every|some)$/i;
+const NEVER_LAST = /^(?:the|an?|to|of|for|in|on|at|with|my|your|his|her|our|their|and|but|so|then|because|when|if|that|what|which|i|we|you|he|she|they|is|are|was|were|be|or|as|from|by|how|where|did|do|does|can|could|will|would|should|may|might|must|have|has|had|been|not|very|just|really|i'm|you're|we're|they're|don't|doesn't|didn't|can't|won't|let|even|near|into|about|than|between|through|during|without|around|any|every|some|until|since)$/i;
 
 const LINE_START = /^(?:let|let's|thanks|thank|hi|hello|please|first|second|next|finally|don't|remember|also|once|maybe|just|do|does|did|can|could|would|is|are|welcome|make|say|go|here|see)$/i;
+const NEEDS_OBJECT = /^(?:put|make|get|give|take|bring|use|need|show|tell|buy|send)$/i;
 const CONTINUES = /^(?:to|of|in|on|for|at|with|than|from|by|into|about|that|or|me|him|them|us|is|are|was|were)$/i;
 
 /** 문장 부호 없는 글 나누기 — 줄이 끝나는 자리, 접속사·주어 앞, 11단어 안팎이 되는 자리를 함께 따져 전체가 가장 자연스러운 조합을 고른다 */
@@ -145,6 +148,7 @@ function segmentWords(lines: string[]): string[] {
     if (/^me$/i.test(a) && /^let$/i.test(words[i - 2] || '')) cost += 6; // let me | see
     if (NEVER_LAST.test(a) && !(/^you$/i.test(a) && starts)) cost += 6;
     if (CONTINUES.test(b)) cost += 3;
+    if (NEEDS_OBJECT.test(a)) cost += 4; // put | the deadline
     if (/^(?:it|this|that|there)$/i.test(a) && (/,$/.test(words[i - 2] || '') || CLAUSE_START.test(words[i - 2] || ''))) cost += 6; // honestly, it | worked
     if (SUBJECT_START.test(b) && !atEnd && words.slice(Math.max(0, i - 3), i).some(w => /^the$/i.test(w))) cost += 4; // the first thing | you want
     return cost;
@@ -215,6 +219,8 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
   };
   const speakerLines = src.filter(l => speakerOf(l.replace(LEADING_TIME, ''))).length;
   const chatStamps = src.filter(l => CHAT_STAMP.test(l.trim())).length;
+  const numbers = new Set(src.map(l => l.match(NUMBERED)?.[1]).filter(Boolean).map(Number));
+  const dashes = src.filter(l => /^\s*[-–—]\s+/.test(l)).length;
   const qaLines = src.filter(l => QA.test(l.trim())).length;
   const isMail = !editing && (headerLines >= 2 || src.some(l => QUOTE_INTRO.test(l.trim())));
 
@@ -286,14 +292,18 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
       } else l = quiet.replace(/^\s*>+\s?/, '').replace(KOREAN_TAG, ' ').trim(); // '>>'·'>' = 화자 바뀜·메일 인용
       if (!l) { if (!isSubtitle) breakNext = true; return; }
       // 문장이 접히면서 다음 줄로 넘어온 전화번호·날짜·숫자는 본문이다: "text Mike at / 555-0188."
-      const carried = !spoken && !endsSentence(above) && (NEVER_LAST.test(above.split(/\s+/).pop() || '') || /\b(?:call|text|email|visit|see|number)$/i.test(above));
+      const carried = !spoken && !endsSentence(above) && (NEVER_LAST.test(above.split(/\s+/).pop() || '') || /\b(?:call|text|email|visit|see|number|before|after)$|\+\d{1,3}$|\(\d+\)$|\d-$/i.test(above) || (!!above && /\d-$/.test(l)));
       if (!carried && (isFurniture(l) || (chatStamps >= 2 && CHAT_STAMP.test(l)) || (stripTimes && /^chapter\s+\d+\b/i.test(l) && !endsSentence(l)) || (headerLines >= 2 && EMAIL_HEADER.test(l)) || (/^\d{1,4}$/.test(l) && !/\?["'”’]?$/.test(before)))) { off(shown); return; }
       if (pagePrefixes >= 2 && PAGE_PREFIX.test(l)) l = l.replace(PAGE_PREFIX, '');
     }
     if (breakNext) blankBreaks++;
     let breakBefore = breakNext || standalone.has(i);
     breakNext = standalone.has(i);
-    if (!editing && BULLET.test(l)) { l = l.replace(BULLET, '').replace(KOREAN_TAG, '').trim(); breakBefore = true; }
+    // 목록 번호는 1이거나 앞뒤 번호가 있다. 아니면 접혀서 넘어온 본문의 숫자다: "on May / 5. I will be ten."
+    const n = Number(l.match(NUMBERED)?.[1] || 0);
+    const lone = n > 1 ? !numbers.has(n - 1) && !numbers.has(n + 1) : dashes === 1 && /^\s*[-–—]\s+[a-z]/.test(l); // 줄표도 하나뿐이면 문장 속 줄표
+    const wrappedMark = lone && !!above && !endsSentence(above) && !/:$/.test(above);
+    if (!editing && BULLET.test(l) && !wrappedMark) { l = l.replace(BULLET, '').replace(KOREAN_TAG, '').trim(); breakBefore = true; }
     // "중요: take medicine = 약을 먹다"
     if (/^[가-힣\s]{1,8}:\s*[A-Za-z][^가-힣]*[가-힣]/.test(l)) l = l.replace(/^[가-힣\s]{1,8}:\s*/, '');
     let speaker: string | undefined;
@@ -364,7 +374,8 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
   const verse = !spoken && english.length >= 4 && average <= 9 && (lyricHeads > 0 || (midPhrase(prose) <= prose.length * 0.2 && heads.filter(l => startsLower(l.text)).length >= Math.max(2, heads.length * 0.4)));
 
   /** 앞줄과 이어진 글인지. 폭에 맞춰 접힌 줄만 잇고, 따로 쓴 줄(제목·사진 설명·낱말)은 나눈다 */
-  const continues = (prev: string, next: string) => {
+  const continues = (prev: string, line: Line) => {
+    const next = line.text;
     if (count(prev, /["“”]/g) % 2 === 1) return true;
     const last = prev.split(/\s+/).pop() || '';
     if (endsSentence(prev)) {
@@ -372,6 +383,8 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
       const abbreviation = /\.$/.test(prev) && (ABBREVIATIONS.has(word) || INITIALISM.test(word));
       return abbreviation && (startsLower(next) || !MAY_END_SENTENCE.has(word));
     }
+    // 접히면서 넘어온 숫자: "cost / £8.", "on March / 3 at noon.", "(02) / 555-0142"
+    if (/^[$₩€£(]?\d/.test(next) && !listed.has(line) && (/\d[-,]$|\(\d+\)$|\+\d{1,3}$/.test(prev) || MONTH_END.test(prev) || /^[$₩€£]?\d[\d.,:]*%?[.!?](?:\s|$)/.test(next))) return true;
     if (verse) return false;
     if (!spoken && (CLOSING.test(prev) || CLOSING.test(next))) return false;
     if (upperBreaks && !splitSentences(prev)[1] && startsUpper(next)) return NEVER_LAST.test(last) || /[,;–—-]$/.test(prev);
@@ -430,9 +443,12 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
       continue;
     }
     if (oneLineOneSentence) { add({ text: l.text.replace(/\s+/g, ' '), speaker: l.speaker }); continue; }
-    if (l.breakBefore || listed.has(l) || (paragraph.length && !continues(paragraph[paragraph.length - 1], l.text))) flush();
+    if (l.breakBefore || listed.has(l) || (paragraph.length && !continues(paragraph[paragraph.length - 1], l))) flush();
     if (!paragraph.length) paragraphSpeaker = l.speaker;
-    paragraph.push(l.text);
+    const tail = paragraph[paragraph.length - 1];
+    // "010- / 4821-7733", "$1, / 200,000"은 빈칸 없이 붙인다
+    if (tail && ((/\d-$/.test(tail) && /^\d/.test(l.text)) || (/\d,$/.test(tail) && /^\d{3}\b/.test(l.text)))) paragraph[paragraph.length - 1] = tail + l.text;
+    else paragraph.push(l.text);
   }
   flush();
 
@@ -448,12 +464,21 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
 
 /** 영어 문장에 합치는 한글 줄은 학습할 문장이 아니라 해석이다 */
 const isTranslation = (r: PreviewRow, rows: PreviewRow[]) => isKorean(r.text) && rows.some(x => !isKorean(x.text));
+const joinBreaks = (rows: PreviewRow[]): number[] | undefined => {
+  let at = 0;
+  const all = rows.filter(r => !isTranslation(r, rows)).flatMap(r => {
+    const own = (r.breaks || []).map(b => b + at);
+    at += wordsOf(r.text).length;
+    return own;
+  });
+  return all.length ? all : undefined;
+};
 const joinRows = (rows: PreviewRow[]): PreviewRow => (rows.length === 1 ? rows[0] : {
   ...rows[0],
   text: rows.filter(r => !isTranslation(r, rows)).map(r => r.text).join(' '),
   memo: rows.map(r => (isTranslation(r, rows) ? r.text.replace(ARROW_HEAD, '') : r.memo)).filter(Boolean).join(' ') || undefined,
   from: [rows[0].from![0], rows[rows.length - 1].from![1]],
-  breaks: undefined,
+  breaks: joinBreaks(rows),
   parts: rows,
 });
 const withOrigin = (rows: PreviewRow[]) => rows.map((r, i): PreviewRow => (r.from ? r : { ...r, from: [i, i] }));
@@ -570,6 +595,8 @@ export function mapSentences(before: string[], after: string[]): number[] {
   for (let i = 0, low = 0; i < n; i++) {
     if (map[i] >= 0) { low = map[i] + 1; continue; }
     const high = map.slice(i).find(k => k >= 0) ?? m;
+    // 둘로 나눈 문장은 첫 조각을 따라간다
+    if (low < high && before[i].startsWith(`${after[low]} `)) { map[i] = low++; continue; }
     let best = -1; let score = 0.5;
     for (let j = low; j < high; j++) { const v = similarity(before[i], after[j]); if (v >= score && v > (best < 0 ? 0 : score)) { best = j; score = v; } }
     if (best >= 0) { map[i] = best; low = best + 1; }

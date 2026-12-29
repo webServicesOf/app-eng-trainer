@@ -84,8 +84,14 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
   const base: PreviewRow[] = useMemo(() => {
     if (untouched) return article!.sentences.map(({ text: t, memo, speaker, breaks }) => ({ text: t, memo, speaker, breaks }));
     if (!article) return parsed.rows;
-    const known = new Map(article.sentences.map(s => [s.text, s.breaks])); // 저장한 대본도 원래 줄바꿈대로 나눌 수 있게
-    return parsed.rows.map(r => (r.breaks || !known.get(r.text) ? r : { ...r, breaks: known.get(r.text) }));
+    // 저장한 대본도 원래 줄바꿈대로 나눌 수 있게, 낱말 수가 그대로인 문장은 줄바꿈 자리를 이어받는다
+    const map = mapSentences(article.sentences.map(s => s.text), parsed.rows.map(r => r.text));
+    const next = [...parsed.rows];
+    article.sentences.forEach((s, i) => {
+      const r = next[map[i]];
+      if (r && !r.breaks && s.breaks && r.text.split(/\s+/).length === s.text.split(/\s+/).length) next[map[i]] = { ...r, breaks: s.breaks };
+    });
+    return next;
   }, [untouched, article, parsed]);
   // 글을 고치면 바뀐 줄만 새로 나누고, 손으로 고친 나머지는 그대로 둔다
   const kept = edits[mode];
@@ -258,7 +264,7 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
         )}
         {!onlyLink && text.trim() && !sentences.length && !edited && <Alert severity="warning">영어 문장을 찾지 못했습니다.</Alert>}
         {ready && !untouched && parsed.noPunctuation && (
-          <Alert severity="info">마침표가 없는 글이라 말이 이어지는 자리에서 나눴습니다. 어색한 곳은 아래에서 그 문장을 눌러 ‘줄바꿈대로 나누기’, ‘나누기’, ‘앞 문장과 합치기’로 고칠 수 있습니다.</Alert>
+          <Alert severity="info">마침표가 없는 글이라 말이 이어지는 자리에서 나눴습니다. ↵는 줄이 바뀌던 자리입니다. 어색한 곳은 아래에서 그 문장을 눌러 ‘줄바꿈대로 나누기’, ‘나누기’, ‘앞 문장과 합치기’로 고칠 수 있습니다.</Alert>
         )}
         {error && <Alert severity="error">{error}</Alert>}
 
@@ -290,7 +296,7 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
               <Typography variant="caption" color="text.secondary" component="p" sx={{ mb: 0.5 }}>
                 문장을 누르면 나누거나 합칠 수 있습니다.{offCount > 0 && ' 줄 그은 글은 학습에서 빠집니다. 저장하기 전에 ‘넣기’로 되살릴 수 있습니다.'}
                 {joins > 0 && !parsed.timestampsRemoved && ` ↵ ${joins}곳은 줄바꿈을 이어 붙인 자리입니다. 잘못 붙었으면 ‘줄바꿈대로 나누기’로${article ? '' : ', 가사나 목록이면 ‘한 줄에 한 문장’으로'} 고치세요.`}
-                {joins > 0 && parsed.timestampsRemoved && ' ↵는 자막 줄이 바뀌던 자리입니다. 문장을 누르면 ‘줄바꿈대로 나누기’로 나눌 수 있습니다.'}
+                {joins > 0 && parsed.timestampsRemoved && !parsed.noPunctuation && ' ↵는 자막 줄이 바뀌던 자리입니다. 문장을 누르면 ‘줄바꿈대로 나누기’로 나눌 수 있습니다.'}
                 {lost > 0 && ' 글을 바꾼 자리의 문장은 새로 나눴습니다.'}
               </Typography>
               <Box component="ul" ref={listRef} sx={{ m: 0, p: 1, listStyle: 'none', maxHeight: { xs: 280, sm: 'max(200px, 34dvh)' }, overflowY: 'auto', border: 1, borderColor: 'divider', borderRadius: 1 }}>

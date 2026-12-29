@@ -300,3 +300,53 @@ test('접혀 넘어온 전화번호, 섞인 자막, 나눈 뒤의 수정', () =>
   expect(countJoins(split)).toBe(0);
   expect(rebaseRows(before, split, after)).toMatchObject({ lost: 0, rows: [{ text: 'We are done.' }, { text: 'The database was slow and' }, { text: 'the team checked it until' }, { text: 'it came back.' }] });
 });
+
+test('접혀서 넘어온 숫자를 지우거나 끊지 않는다', () => {
+  expect(shown('My birthday is on May\n5. I will be ten years old.')).toEqual(['My birthday is on May 5.', 'I will be ten years old.']);
+  expect(shown('The party is on June\n12. Bring a gift.\nMy room number is\n304. See you there.')).toEqual(['The party is on June 12.', 'Bring a gift.', 'My room number is 304.', 'See you there.']);
+  expect(shown('Call the on-call phone at +1\n(415) 555-\n0137 right away.')).toEqual(['Call the on-call phone at +1 (415) 555-0137 right away.']);
+  expect(shown('The tickets cost\n£8. Come early.')).toEqual(['The tickets cost £8.', 'Come early.']);
+  expect(shown('The budget is $1,\n200 for this quarter.')).toEqual(['The budget is $1,200 for this quarter.']);
+  expect(shown('Things to do\n1. Call Mom')).toEqual(['Things to do', 'Call Mom']);
+  expect(shown('Steps\n4. Mix it\n5. Bake it')).toEqual(['Steps', 'Mix it', 'Bake it']);
+  expect(shown('TOEFL Speaking Task 2 - Dorm policy\nThe woman disagrees with the new rule.')).toEqual(['TOEFL Speaking Task 2 - Dorm policy', 'The woman disagrees with the new rule.']);
+});
+
+test('나눈 문장의 위치와 합친 문장의 줄바꿈', () => {
+  expect(mapSentences(['Hello.', 'You have to walk for like five minutes my tips', 'Bye.'], ['Hello.', 'You have to', 'walk for like five minutes', 'my tips', 'Bye.'])).toEqual([0, 1, 4]);
+  const { rows } = parseScript('We are done.\nThe database was slow and\nthe team checked it.');
+  const merged = mergeRows(rows, 0, 1);
+  expect(merged[0].breaks).toEqual([8]);
+  expect(splitAtBreaks(merged, 0).map(q => q.text)).toEqual(['We are done. The database was slow and', 'the team checked it.']);
+});
+
+// 같은 글을 여러 폭으로 접어도 낱말이 빠지지 않고 거의 같은 문장이 나와야 한다
+const samples = [
+  
+"Hello Jin, thank you for your message. Please call us at 010-1234-5678 before Friday, May 7, 2027 if anything changes. Our office is in Rm. 204 on the 3rd floor. The tickets cost $1,200 for 4 people, and kids under 12 are free. We open at 9:30 a.m. and close at 6 p.m. every day.",
+  "My birthday is on May 5. I will be 10 years old. My room number is 304. See you there at 3:30. Bring 2 bags and 15 cards. Send a note to kim@example.com or visit https://example.com/help for details. Thanks for reading this far.",
+  "Dr. Smith moved to the U.S. in 1999. He met Mr. Lee on March 3, 2001 in Seoul. They sold 2,000 books at £8.50 each. By 2010 it was over. \"What a year,\" said Lee. \"I will never forget it.\" The office at 45 Hill St. closed on Dec. 31.",
+  "If the server goes down again, call the on-call phone at +1 (415) 555-0137 right away. We will move the release from March 3 to April 10. The date is April 10, not March 10. Note: the budget is up 5% to $24,000. Page 7 has more. Read p. 12 too.",
+  "I live in a small city near Seoul with my parents. On Monday I met my brother Michael and his friend Anna at Mario's Cafe. A man came in. He asked for two coffees - one hot, one iced. We talked until 11:45 and then I went home by bus No. 7.",
+];
+const wrapText = (t: string, width: number) => t.split(' ').reduce((out: string[], w) => {
+  const line = out[out.length - 1];
+  if (line && `${line} ${w}`.length > width) return [...out, w];
+  return [...out.slice(0, -1), line ? `${line} ${w}` : w];
+}, ['']).join('\n');
+
+test('어떤 폭으로 접힌 글에서도 내용을 빼지 않는다', () => {
+  let same = 0; let total = 0;
+  samples.forEach(sample => {
+    const whole = texts(sample);
+    for (let width = 14; width <= 80; width++) {
+      const { rows } = parseScript(wrapText(sample, width));
+      expect(rows.filter(r => r.off)).toEqual([]);
+      expect(rows.map(r => (r.speaker ? `${r.speaker}:` : '') + r.text).join('').replace(/\s/g, '')).toBe(sample.replace(/\s/g, ''));
+      if (width < 30) continue;
+      total += whole.length;
+      same += whole.filter(x => rows.some(r => r.text === x)).length;
+    }
+  });
+  expect(same / total).toBeGreaterThan(0.99);
+});
