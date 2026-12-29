@@ -594,3 +594,15 @@ test('맺음말 없는 한글 서명은 빼고, 해석은 남기고, 목록 앞�
   expect(kept('Good morning.\n좋은 아침')).toEqual([['Good morning.', '좋은 아침']]);
   expect(shown('Our new hours are Monday\n- Saturday, 9 a.m.\n- 7 p.m.\n- Fresh bread at 11\n- No pets inside')).toEqual(['Our new hours are Monday - Saturday, 9 a.m. - 7 p.m.', 'Fresh bread at 11', 'No pets inside']);
 });
+
+test('글 끝의 한글 서명은 해석으로 붙이지 않고, 진짜 해석은 남긴다', () => {
+  const rowsOf = (t: string) => parseScript(t).rows.filter(r => !r.off).map(r => [r.text, r.memo]);
+  expect(rowsOf('Dear parents,\nPlease bring an umbrella.\n우산을 챙겨 주세요.\n써니 영어학원\n김지수 원장')).toEqual([['Dear parents,', undefined], ['Please bring an umbrella.', '우산을 챙겨 주세요.']]);
+  expect(rowsOf('We are closed on Sunday.\nPlease come again.\n\n행복베이커리 사장 김민수')).toEqual([['We are closed on Sunday.', undefined], ['Please come again.', undefined]]);
+  expect(rowsOf('Please send feedback by Friday.\n\nJiwon Park | Senior Manager\nSales Team, NexSales\nM. 010-1234-5678')).toEqual([['Please send feedback by Friday.', undefined]]);
+  expect(rowsOf('It is done.\nBest,\n김지수 드림\nJisoo')).toEqual([['It is done.', undefined], ['Best,', undefined], ['Jisoo', undefined]]);
+  // 해석
+  const off = (t: string) => parseScript(t).rows.filter(r => r.off).length;
+  ['Good morning.\nGood night.\n\n좋은 아침\n좋은 밤', 'I like rain.\nIt rains cats and dogs.\n비가 억수같이 쏟아짐', 'Mom\n엄마\nhospital\n병원', 'I met Mr. Kim.\n김지수 원장', 'Thank you.\n고마워\nBye.\n잘 가'].forEach(t => expect(off(t)).toBe(0));
+  expect(shown("My dad gets up at 6\n- 7 o'clock.\n- He drinks coffee.")).toEqual(["My dad gets up at 6 - 7 o'clock.", 'He drinks coffee.']);
+});

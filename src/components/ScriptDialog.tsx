@@ -300,7 +300,7 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
         )}
         {!onlyLink && text.trim() && !sentences.length && !edited && <Alert severity="warning">영어 문장을 찾지 못했습니다.</Alert>}
         {ready && !untouched && parsed.noPunctuation && (
-          <Alert severity="info">마침표가 없는 글이라 말이 이어지는 자리에서 나눴습니다. ↵는 줄이 바뀌던 자리입니다. 어색한 곳은 아래에서 그 문장을 눌러 ‘줄바꿈대로 나누기’, ‘나누기’, ‘앞 문장과 합치기’로 고칠 수 있습니다.</Alert>
+          <Alert severity="info">마침표가 없는 글이라 말이 이어지는 자리에서 나눴습니다. ↵는 줄이 바뀌던 자리입니다. 어색하게 끊긴 곳은 아래에서 그 문장을 누르고 ‘시작 낱말 옮기기’를 고르면 고칠 수 있습니다. 나누거나 합칠 수도 있습니다.</Alert>
         )}
         {error && <Alert severity="error">{error}</Alert>}
 
@@ -362,12 +362,14 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
                         <Typography variant="caption" color="text.secondary" sx={{ minWidth: 22, textAlign: 'right', pt: 0.75 }}>{number}</Typography>
                         {joined.length > 0 ? (
                           <Box sx={{ flex: 1, py: 0.5 }}>
+                            <Typography variant="caption" sx={{ display: 'block', px: 0.5 }}>앞 문장과 이 문장입니다. 이 문장이 시작될 낱말을 누르세요</Typography>
                             {joined.map((w, k) => (
                               <ButtonBase key={k} disabled={k === 0 || k === startAt || /^[-–—]$/.test(w)} data-focus={k === (startAt > 1 ? startAt - 1 : startAt + 1) ? 'word' : undefined} onClick={() => moveStart(i, k)} aria-label={`${w}부터 새 문장`} sx={{ px: 0.5, py: 0.25, m: 0.25, borderRadius: 0.5, fontSize: '0.95rem', border: 1, borderColor: k ? 'primary.light' : 'transparent', ...(k === startAt ? { bgcolor: 'primary.main', color: 'primary.contrastText' } : {}) }}>{w}</ButtonBase>
                             ))}
                           </Box>
                         ) : open && splitting ? (
                           <Box sx={{ flex: 1, py: 0.5 }}>
+                            <Typography variant="caption" sx={{ display: 'block', px: 0.5 }}>새 문장이 시작될 낱말을 누르세요</Typography>
                             {r.text.split(/\s+/).map((w, k) => (
                               <ButtonBase key={k} disabled={k === 0} data-focus={k === 1 ? 'word' : undefined} onClick={() => splitAt(i, k)} aria-label={`${w}부터 새 문장`} sx={{ px: 0.5, py: 0.25, m: 0.25, borderRadius: 0.5, fontSize: '0.95rem', border: 1, borderColor: k ? 'primary.light' : 'transparent' }}>{w}</ButtonBase>
                             ))}
@@ -393,7 +395,6 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
                         <Box sx={{ pl: 4, pb: 0.5, display: 'flex', gap: 0.5, flexWrap: 'wrap', alignItems: 'center' }}>
                           {splitting || moving ? (
                             <>
-                              <Typography variant="caption">{moving ? '앞 문장과 이 문장입니다. 이 문장이 시작될 낱말을 누르세요' : '새 문장이 시작될 낱말을 누르세요'}</Typography>
                               <Button size="small" color="inherit" onClick={() => { focusNext.current = `row-${i}`; setSplitting(false); setMoving(false); }}>그만두기</Button>
                             </>
                           ) : (
