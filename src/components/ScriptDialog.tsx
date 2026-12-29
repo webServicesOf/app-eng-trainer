@@ -133,8 +133,17 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
     setEdits(prev => Object.fromEntries(Object.entries(prev).map(([k, e]) => [k, e && { base: swapWord(e.base, from, to), rows: swapWord(e.rows, from, to) }])));
     setFlips(prev => ({ ...prev, [w.hyphen]: nextForm(w, formOf(w)) }));
   };
-  const toggleRow = (i: number) => setRows(rows.map((r, k) => (k === i ? { ...r, off: !r.off } : r)));
   const previousOn = (i: number) => { let k = i - 1; while (k >= 0 && rows[k].off) k--; return k; };
+  const toggleRow = (i: number) => {
+    const next = rows.map((r, k) => (k === i ? { ...r, off: !r.off } : r));
+    const k = previousOn(i);
+    // 뺀 한글 줄을 되살리면 따로 말할 문장이 아니라 앞 영어 문장의 해석이 된다
+    if (rows[i].off && k >= 0 && /[가-힣]/.test(rows[i].text) && !/[A-Za-z]{2,}/.test(rows[i].text)) {
+      focusNext.current = `row-${k}`;
+      setRows(mergeRows(next, k, i));
+      setSelected(k);
+    } else setRows(next);
+  };
   const mergeRow = (i: number) => {
     const k = previousOn(i);
     if (k < 0) return;

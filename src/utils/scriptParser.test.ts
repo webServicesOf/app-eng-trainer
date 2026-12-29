@@ -643,3 +643,12 @@ test('마침표 없는 자막에서 굳은 표현과 구동사 가운데를 끊�
   const b = cues(['our new delivery service starts next week and', 'you can order by phone or on our website any', 'time before noon we will bring it to your', 'door by five and if you are not home just', 'leave us a note about where to put it']);
   expect(b).toContain('if you are not home just leave us a note');
 });
+
+test('"낱말 | 낱말" 해석은 남기고, 되살린 한글 줄은 앞 문장의 해석이 된다', () => {
+  const rows = parseScript('My mom is a doctor.\n엄마 | 의사\nMy dad is a cook.\n아빠 | 요리사').rows;
+  expect(rows.map(r => [r.text, r.memo, !!r.off])).toEqual([['My mom is a doctor.', '엄마 | 의사', false], ['My dad is a cook.', '아빠 | 요리사', false]]);
+  const signed = parseScript('Please check the schedule.\n김지수 | 원장').rows;
+  expect(signed[1].off).toBe(true);
+  expect(toSentences(mergeRows(signed.map(r => ({ ...r, off: false })), 0, 1))).toEqual([expect.objectContaining({ text: 'Please check the schedule.', memo: '김지수 | 원장' })]);
+  expect(parseScript('On Friday I swim.\n금요일에는 수영해요\n\nMina Kim | Grade 5').rows.filter(r => r.off).map(r => r.text)).toEqual(['Mina Kim | Grade 5']);
+});

@@ -145,7 +145,7 @@ const LINE_START = /^(?:let|let's|thanks|thank|hi|hello|please|first|second|next
 const BARE_VERB = /^(?:watch|mix|stir|pour|bake|bring|listen|learn|practice|open|close|pay|save|move|play|put|make|get|give|take|bring|use|keep|call|try|go|come|do|say|see|look|start|stop|turn|leave|send|write|read|ask|tell|check|add|wait|run|let|have|need|want|feel|help|work|eat|drink|sleep|buy)$/i;
 const STREET = /^(?:Street|St|Road|Rd|Avenue|Ave|Lane|Drive|Boulevard|Blvd|Hill|Square|Park|Station|Airport|Hospital|University)\b(?!\s+(?:is|was|has)\b)/;
 const PLACE_HEAD = /\s(?:New|North|South|West|East|San|Santa|Los|Las|Saint|Mount|Lake|Fort)$/;
-const NEEDS_OBJECT = /^(?:spend|spent|prefer|hit|answer|finish|finished|solve|join|enjoy|reach|freeze|heat|chop|wash|clean|remove|hold|follow|share|visit|check|season|recommend|handle|love|loves|pack|pick|cut|cook|choose|include|includes|explain|describe|say|rent|catch|save|read|add|cost|costs|started|tried|put|make|get|give|take|bring|use|need|show|tell|buy|send)$/i;
+const NEEDS_OBJECT = /^(?:clear|lost|lose|bite|spend|spent|prefer|hit|answer|finish|finished|solve|join|enjoy|reach|freeze|heat|chop|wash|clean|remove|hold|follow|share|visit|check|season|recommend|handle|love|loves|pack|pick|cut|cook|choose|include|includes|explain|describe|say|rent|catch|save|read|add|cost|costs|started|tried|put|make|get|give|take|bring|use|need|show|tell|buy|send)$/i;
 // 문장을 여는 말: "today | we are going to", "after six months | i could"
 const OPENER = /^(?:personally|honestly|frankly|luckily|unfortunately|surprisingly|today|tonight|yesterday|tomorrow|first|next|then|once|sometimes|maybe|honestly|basically|actually|usually|now|finally|later|instead|anyway|otherwise|well|okay|ok|alright|so)$/i;
 // 뒤에 말이 더 와야 하는 낱말
@@ -159,9 +159,9 @@ const FIXED = new Set(('right now|right away|by the time|of course|at least|at a
   + 'for free|for sure|for now|for example|for instance|so far|so that|such as|as well|as well as|as soon as|as long as|as far as|as much as|as many as|as if|even though|even if|even when|rather than|instead of|because of|due to|according to|'
   + 'a lot of|a lot|a bit|a little|a few|a couple of|kind of|sort of|lots of|plenty of|a number of|most of|some of|one of|all of|each of|none of|part of|out of|up to|next to|close to|'
   + 'how much|how many|how much time|how long|how often|how far|no one|each other|one another|every day|every single|all day|all night|all the time|all the way|the same|the other|the rest|'
-  + 'last night|last week|last month|last year|next week|next month|next year|this morning|this week|this year|high school|middle school|part time|full time|free time|exam season|morning rush|rush hour|coffee shop|credit card|phone number|'
+  + 'last night|last week|last month|last year|next week|next month|next year|this morning|this week|this year|high school|middle school|part time|full time|free time|exam season|go for|went for|going for|for a walk|keep track|keep track of|take care of|make sense|work phone|morning rush|rush hour|coffee shop|credit card|phone number|'
   + 'little by little|step by step|day by day|one by one|again and again|more and more|back and forth|sooner or later|more or less').split('|'));
-const PHRASAL_VERB = /^(?:figur|find|found|pick|set|sett|turn|work|check|clean|sign|log|show|end|start|open|clos|shut|break|br[ou]k|bring|brought|call|carr|catch|caught|com|came|cut|cutt|driv|drop|dropp|fall|fell|fill|get|gett|got|giv|gave|go|went|grow|grew|hand|hang|hold|held|keep|kept|leav|left|let|lett|lin|look|mak|made|mov|pass|pay|paid|point|pull|push|put|putt|roll|run|runn|ran|send|sent|sort|stand|stood|stay|stick|stuck|tak|took|talk|tear|tear|think|thought|throw|threw|try|tri|us|wak|woke|walk|warm|wash|wear|worn|wind|wound|wip|writ|wrote)(?:e|es|s|ed|ied|ies|y|ing|en)?$/i;
+const PHRASAL_VERB = /^(?:switch|head|back|blow|burn|calm|cheer|cool|dress|eat|follow|freak|heat|help|hurr|join|kick|knock|lay|lock|mess|miss|pack|print|rul|save|scroll|settl|shop|sit|slow|speak|speed|step|stress|swap|tid|us|wait|zip|figur|find|found|pick|set|sett|turn|work|check|clean|sign|log|show|end|start|open|clos|shut|break|br[ou]k|bring|brought|call|carr|catch|caught|com|came|cut|cutt|driv|drop|dropp|fall|fell|fill|get|gett|got|giv|gave|go|went|grow|grew|hand|hang|hold|held|keep|kept|leav|left|let|lett|lin|look|mak|made|mov|pass|pay|paid|point|pull|push|put|putt|roll|run|runn|ran|send|sent|sort|stand|stood|stay|stick|stuck|tak|took|talk|tear|tear|think|thought|throw|threw|try|tri|us|wak|woke|walk|warm|wash|wear|worn|wind|wound|wip|writ|wrote)(?:e|es|s|ed|ied|ies|y|ing|en)?$/i;
 const PARTICLE = /^(?:out|up|down|off|back|away|home|time)$/i;
 const CONTINUES = /^(?:near|to|of|in|on|for|at|with|than|from|by|into|about|that|or|me|him|them|us|is|are|was|were)$/i;
 
@@ -221,9 +221,11 @@ function segmentWords(lines: string[]): string[] {
     if (/^(?:don't|doesn't|didn't|isn't|aren't|wasn't|weren't)$/i.test(b) && !SUBJECT_START.test(after) && !atEnd) cost += 3; // a thousand requests | don't hit
     if ([[1, 1], [2, 1], [1, 2], [3, 1], [1, 3], [2, 2]].some(([x, y]) => i >= x && FIXED.has(words.slice(i - x, i + y).join(' ').toLowerCase()))) cost += 6; // right | now
     if (PHRASAL_VERB.test(a) && /^(?:out|up|down|off|away|back|over|through)$/i.test(b)) cost += 5; // figuring | out
-    if (/^how$/i.test(words[i - 3] || '') && /^(?:much|many)$/i.test(words[i - 2] || '') && !atEnd) cost += 5; // how much time | we spent
+    if (/^how$/i.test(words[i - 3] || '') && /^(?:much|many)$/i.test(words[i - 2] || '') && !atEnd) cost += 8; // how much time | we spent
     if (/^(?:if|when|once|unless)$/i.test(words[i - 4] || '') && SUBJECT_START.test(words[i - 3] || '') && /(?:n['’]t|not|never)$/i.test(words[i - 2] || '') && !atEnd) cost += 5; // if i don't plan | i end up
     if (/^(?:next|last|this|every)$/i.test(a) && /^(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|morning|afternoon|evening|night|week|weekend|month|year|spring|summer|fall|winter)$/i.test(b)) cost += 6; // next | monday
+    if (/^[a-z]{3,}ing$/i.test(a) && !/^(?:morning|evening|nothing|something|anything|everything|during|meeting|building|wedding|feeling|spring|thing|king|string|ceiling)$/i.test(a) && DETERMINER.test(b) && !SUBJECT_START.test(b) && !atEnd) cost += 5; // reviewing | my notes
+    if (/^away$/i.test(b)) cost += 5; // put my work phone | away
     if (/^used$/i.test(b) && /^to$/i.test(after)) cost += 6; // my mother | used to make
     if (/^only$/i.test(a) && /^(?:i|we|you|they|he|she|it)$/i.test(words[i - 2] || '')) cost += 6; // we only ↵ make
     if ([4, 5].some(k => /^(?:if|when|once|unless)$/i.test(words[i - k] || '') && SUBJECT_START.test(words[i - k + 1] || '')) && (BARE_VERB.test(b) || /^(?:just|please|don't)$/i.test(b))) cost += 5; // if you are not home | just leave
@@ -231,8 +233,8 @@ function segmentWords(lines: string[]): string[] {
     if (/['’](?:ll|ve|re|d)$/i.test(a)) cost += 5; // you'll | see
     if (/^(?:right|just|soon|shortly|long)$/i.test(a) && /^(?:after|before)$/i.test(b)) cost += 6; // right | after
     const phrase = words.slice(i, i + 4).join(' ');
-    if (/^(?:on the other hand|for example|for instance|in my opinion|as a result|in addition|first of all|after that|in the end|at first|of course|even so|by the way|however|therefore)\b/i.test(phrase) && !NEVER_LAST.test(a)) cost -= 4; // in a classroom | on the other hand
-    if (/(?:on the other hand|for example|for instance|in my opinion|as a result|in addition|first of all|in the end|of course|however|therefore|by the way)$/i.test(words.slice(Math.max(0, i - 4), i).join(' ')) && !atEnd) cost += 4;
+    if (/^(?:on the other hand|for example|for instance|in my opinion|as a result|in addition|first of all|after that|in the end|at first|of course|even so|by the way|on top of that|however|therefore)\b/i.test(phrase) && !NEVER_LAST.test(a)) cost -= 4; // in a classroom | on the other hand
+    if (/(?:on the other hand|for example|for instance|in my opinion|as a result|in addition|first of all|in the end|of course|on top of that|however|therefore|by the way)$/i.test(words.slice(Math.max(0, i - 4), i).join(' ')) && !atEnd) cost += 4;
     if (/^so$/i.test(b) && /^(?:many|much)$/i.test(after)) cost += 4; // saved us | so many times
     if (/^it$/i.test(b) && /^let$/i.test(after)) cost += 5; // ignoring | it let me
     if (/^(?:is|are|was|were)$/i.test(b) && !atEnd) cost += 4; // the first one | is
@@ -664,7 +666,7 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
     const spare = (from < 0 || from === lastAt) && firstPair >= 0 && isLabel(lines[lastAt]) && paired.length - firstPair >= 4 && (paired.length - firstPair) % 2 === 0
       && paired.slice(firstPair).every((l, i) => isKorean(l) === (i % 2 === 1)) && !/[가-힣](?:은|는|을|를|에|의|로|고|와|과|및)$/.test(paired[paired.length - 1]);
     if (spare) from = lastAt;
-    const card = from < 0 && lastAt >= 1 && /^[A-Z][\w.'-]+(?: [A-Z][\w.'-]+){1,2}\s*\|\s*(?=.*\b(?:Manager|Engineer|Director|Teacher|Designer|Developer|Analyst|Assistant|Professor|Editor|Officer|Consultant|Lead|Head|CEO|CTO|CFO|Founder|President|Coordinator|Specialist|Scientist|Researcher|Student|Intern|Coach|Nurse|Doctor|Owner|Chef|Principal|Tutor|Instructor|Trainer|Writer|Artist|Architect|Lawyer|Attorney|Accountant|Representative|Associate|Partner|Producer|Planner|Secretary|Staff|Supervisor|Administrator|Technician|Pastor|Librarian|Reporter|Agent|Advisor|Counselor|Chair|Member|Volunteer|PM|VP)\b)[A-Z][\w ,&/-]{1,40}$/.test(lines[lastAt]); // Jiwon Park | Senior Manager
+    const card = from < 0 && lastAt >= 1 && /^[A-Z][\w.'-]+(?: [A-Z][\w.'-]+){1,2}\s*\|\s*(?=.*\b(?:Manager|Engineer|Director|Teacher|Designer|Developer|Analyst|Assistant|Professor|Editor|Officer|Consultant|Head|CEO|CTO|CFO|Founder|President|Coordinator|Specialist|Scientist|Researcher|Student|Intern|Coach|Nurse|Doctor|Owner|Chef|Principal|Tutor|Instructor|Trainer|Writer|Artist|Architect|Lawyer|Attorney|Accountant|Representative|Associate|Partner|Producer|Planner|Secretary|Staff|Supervisor|Administrator|Technician|Pastor|Librarian|Reporter|Agent|Advisor|Counselor|Chair|Member|Volunteer|PM|VP)\b|.*\bLead$|.*\b(?:Grade|Class|Year) \d|.*\b\d(?:st|nd|rd|th) [Gg]rade)[A-Z\d][\w ,&/-]{1,40}$/.test(lines[lastAt]); // Jiwon Park | Senior Manager
     if (card) from = lastAt;
     const tail = from < 0 ? [] : lines.slice(from).filter(Boolean);
     const body = from < 0 ? [] : lines.slice(0, from).filter(Boolean);
@@ -672,7 +674,9 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
     const translated = body.some(l => isKorean(l));
     const sure = tail.some(l => isPlace(l) || SIGN_OFF.test(l));
     // 해석을 단 글에서 영어 줄 바로 아래의 한 줄은 해석일 수 있다
-    const signs = (loneLabel && from <= firstKorean) || ((afterKorean || apart) && from === blank + 1) || trailing || spare || card || (tail.some(isClue) && (sure || (translated ? isKorean(last) : tail.length >= 2 || body.length >= 2)));
+    // "My dad is a cook. / 아빠 | 요리사": 해석이 달린 글에서 영어 줄 바로 아래의 "낱말 | 낱말"은 해석이다
+    const meaning = tail.length === 1 && /^[가-힣]{2,4}\s*\|/.test(tail[0]) && translated && !isKorean(last) && !!lines[from - 1];
+    const signs = !meaning && ((loneLabel && from <= firstKorean) || ((afterKorean || apart) && from === blank + 1) || trailing || spare || card || (tail.some(isClue) && (sure || (translated ? isKorean(last) : tail.length >= 2 || body.length >= 2))));
     if (signs && tail.length <= 8 && (spare || card || body.some(l => /[.!?,]$/.test(l)))) tailFrom = from;
   }
 
