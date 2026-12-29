@@ -59,6 +59,7 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
   });
   const [selected, setSelected] = useState(-1);
   const [splitting, setSplitting] = useState(false);
+  const [moving, setMoving] = useState(false); // 문장이 시작될 낱말을 앞 문장까지 펼쳐 고르는 중
   const draftRows = useRef<PreviewRow[] | null>(null); // 되살릴 초안의 미리보기 편집
   const [restored, setRestored] = useState(false);
   const original = useMemo(() => (article ? toEditableText(article.sentences) : ''), [article]);
@@ -124,7 +125,7 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
   const sentences = useMemo(() => toSentences(rows), [rows]);
   const joins = countJoins(rows);
   const offCount = rows.filter(r => r.off).length;
-  const setRows = (next: PreviewRow[]) => { setEdits(prev => ({ ...prev, [mode]: { base, rows: next } })); setSplitting(false); };
+  const setRows = (next: PreviewRow[]) => { setEdits(prev => ({ ...prev, [mode]: { base, rows: next } })); setSplitting(false); setMoving(false); };
   const formOf = (w: HyphenWord) => flips[w.hyphen] || defaultForm(w);
   const flipWord = (w: HyphenWord) => {
     const [from, to] = [wordAs(w, formOf(w)), wordAs(w, nextForm(w, formOf(w)))];
@@ -145,6 +146,17 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
     const next = splitRow(rows, i, word);
     let at = i + 1;
     while (next[at]?.off) at++; // 두 조각 사이로 돌아온 뺀 줄은 건너뛴다
+    focusNext.current = `row-${at}`;
+    setRows(next);
+    setSelected(at);
+  };
+  // 앞 문장과 합친 뒤 다시 나누는 일을 한 번에 한다. 말하는 사람이 다르면 옮기지 않는다
+  const canMove = (i: number) => { const k = previousOn(i); return k >= 0 && rows[k].speaker === rows[i].speaker; };
+  const moveStart = (i: number, word: number) => {
+    const k = previousOn(i);
+    const next = splitRow(mergeRows(rows, k, i), k, word);
+    let at = k + 1;
+    while (next[at]?.off) at++;
     focusNext.current = `row-${at}`;
     setRows(next);
     setSelected(at);
@@ -170,7 +182,7 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
     return () => { cancelled = true; };
   }, [open, article, source]);
 
-  useEffect(() => { setSelected(-1); setSplitting(false); setOnlyOff(false); }, [text, mode]);
+  useEffect(() => { setSelected(-1); setSplitting(false); setMoving(false); setOnlyOff(false); }, [text, mode]);
   useEffect(() => { if (!offCount) setOnlyOff(false); }, [offCount]); // 뺀 줄이 없어지면 모아 보기도 끝낸다
   useEffect(() => {
     if (!open) return;
@@ -340,12 +352,21 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
                 {rows.map((r, i) => {
                   if (onlyOff && offCount > 0 && !r.off) return null;
                   const open = selected === i && !r.off;
+                  const before = open && moving ? previousOn(i) : -1;
+                  const joined = before >= 0 ? mergeRows(rows, before, i)[before].text.split(/\s+/) : [];
+                  const startAt = joined.length - r.text.split(/\s+/).length;
                   const number = r.off ? '–' : rows.slice(0, i + 1).filter(x => !x.off).length;
                   return (
                     <Box component="li" key={i} sx={{ borderRadius: 1, bgcolor: open ? 'action.selected' : undefined }}>
                       <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1 }}>
                         <Typography variant="caption" color="text.secondary" sx={{ minWidth: 22, textAlign: 'right', pt: 0.75 }}>{number}</Typography>
-                        {open && splitting ? (
+                        {joined.length > 0 ? (
+                          <Box sx={{ flex: 1, py: 0.5 }}>
+                            {joined.map((w, k) => (
+                              <ButtonBase key={k} disabled={k === 0 || k === startAt || /^[-–—]$/.test(w)} data-focus={k === (startAt > 1 ? startAt - 1 : startAt + 1) ? 'word' : undefined} onClick={() => moveStart(i, k)} aria-label={`${w}부터 새 문장`} sx={{ px: 0.5, py: 0.25, m: 0.25, borderRadius: 0.5, fontSize: '0.95rem', border: 1, borderColor: k ? 'primary.light' : 'transparent', ...(k === startAt ? { bgcolor: 'primary.main', color: 'primary.contrastText' } : {}) }}>{w}</ButtonBase>
+                            ))}
+                          </Box>
+                        ) : open && splitting ? (
                           <Box sx={{ flex: 1, py: 0.5 }}>
                             {r.text.split(/\s+/).map((w, k) => (
                               <ButtonBase key={k} disabled={k === 0} data-focus={k === 1 ? 'word' : undefined} onClick={() => splitAt(i, k)} aria-label={`${w}부터 새 문장`} sx={{ px: 0.5, py: 0.25, m: 0.25, borderRadius: 0.5, fontSize: '0.95rem', border: 1, borderColor: k ? 'primary.light' : 'transparent' }}>{w}</ButtonBase>
@@ -356,7 +377,7 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
                             disabled={r.off}
                             data-focus={`row-${i}`}
                             aria-expanded={r.off ? undefined : open}
-                            onClick={() => { setSelected(open ? -1 : i); setSplitting(false); }}
+                            onClick={() => { setSelected(open ? -1 : i); setSplitting(false); setMoving(false); }}
                             sx={{ flex: 1, minWidth: 0, display: 'block', textAlign: 'left', py: 0.5, borderRadius: 0.5 }}
                           >
                             {r.speaker && <Typography variant="caption" color="primary" component="span" sx={{ display: 'block', fontWeight: 700 }}>{r.speaker}</Typography>}
@@ -370,16 +391,17 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
                       </Box>
                       {open && (
                         <Box sx={{ pl: 4, pb: 0.5, display: 'flex', gap: 0.5, flexWrap: 'wrap', alignItems: 'center' }}>
-                          {splitting ? (
+                          {splitting || moving ? (
                             <>
-                              <Typography variant="caption">새 문장이 시작될 낱말을 누르세요</Typography>
-                              <Button size="small" color="inherit" onClick={() => { focusNext.current = `row-${i}`; setSplitting(false); }}>그만두기</Button>
+                              <Typography variant="caption">{moving ? '앞 문장과 이 문장입니다. 이 문장이 시작될 낱말을 누르세요' : '새 문장이 시작될 낱말을 누르세요'}</Typography>
+                              <Button size="small" color="inherit" onClick={() => { focusNext.current = `row-${i}`; setSplitting(false); setMoving(false); }}>그만두기</Button>
                             </>
                           ) : (
                             <>
                               <Button size="small" variant="outlined" disabled={r.text.split(/\s+/).length < 2} onClick={() => { focusNext.current = 'word'; setSplitting(true); }}>나누기</Button>
                               {!!r.breaks?.length && <Button size="small" variant="outlined" onClick={() => splitLines(i)}>줄바꿈대로 나누기</Button>}
                               <Button size="small" variant="outlined" disabled={previousOn(i) < 0} onClick={() => mergeRow(i)}>앞 문장과 합치기</Button>
+                              <Button size="small" variant="outlined" disabled={!canMove(i)} onClick={() => { focusNext.current = 'word'; setMoving(true); }}>시작 낱말 옮기기</Button>
                             </>
                           )}
                         </Box>

@@ -572,3 +572,25 @@ test('한글 회사명이 든 서명, 목록 앞의 범위, 자막 속 구동사
   const cues = ['my older brother spent six months in canada and', 'he told me that he picked up a lot of', 'expressions just by talking to his roommates every night'];
   expect(shown(cues.map((l, i) => `0:${18 + i * 3}\n${l}`).join('\n')).some(r => r.includes('picked up a lot of expressions'))).toBe(true);
 });
+
+test('한글 이름만 있는 서명이 본문을 지우지 않는다', () => {
+  const kept = (t: string) => parseScript(t).rows.filter(r => !r.off).map(r => r.text);
+  expect(kept('Please check the file.\nIt is done.\nThanks,\n박지원\n010-1234-5678')).toEqual(['Please check the file.', 'It is done.', 'Thanks,']);
+  expect(kept('It is done.\nThanks,\n박지원 드림\n박지원 | 영업팀 과장\nSales Team, NexSales\nM. 010-1234-5678')).toEqual(['It is done.', 'Thanks,']);
+  expect(kept('See you soon.\nLove,\nAunt Mary\n김지우 엄마\n행복초등학교 5학년 2반')).toEqual(['See you soon.', 'Love,', 'Aunt Mary']);
+  expect(parseScript('See you.\n또 봐요.\nLove,\nMina\n미나').rows.map(r => r.memo)).toEqual(['또 봐요.', undefined, '미나']);
+});
+
+test('목록 앞에서 to로 끝난 줄을 잇고, 문장이 시작될 낱말을 옮긴다', () => {
+  expect(shown('Practice from Monday to\nFriday\n- Listening\n- Speaking')).toEqual(['Practice from Monday to Friday', 'Listening', 'Speaking']);
+  const rows = parseScript('People start.\nIgnoring it let me show you.').rows;
+  expect(splitRow(mergeRows(rows, 0, 1), 0, 4).map(r => r.text)).toEqual(['People start. Ignoring it', 'let me show you.']);
+});
+
+test('맺음말 없는 한글 서명은 빼고, 해석은 남기고, 목록 앞의 시간 범위는 잇는다', () => {
+  const kept = (t: string) => parseScript(t).rows.filter(r => !r.off).map(r => [r.text, r.memo]);
+  expect(kept('Mr. Lee said the changes start in March.\n서울시립도서관 홍보팀\n이서연 기자\nseoyeon@example.com')).toEqual([['Mr. Lee said the changes start in March.', undefined]]);
+  expect(kept('Please come again.\n김민수 드림\n행복베이커리 주식회사')).toEqual([['Please come again.', undefined]]);
+  expect(kept('Good morning.\n좋은 아침')).toEqual([['Good morning.', '좋은 아침']]);
+  expect(shown('Our new hours are Monday\n- Saturday, 9 a.m.\n- 7 p.m.\n- Fresh bread at 11\n- No pets inside')).toEqual(['Our new hours are Monday - Saturday, 9 a.m. - 7 p.m.', 'Fresh bread at 11', 'No pets inside']);
+});

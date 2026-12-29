@@ -51,7 +51,7 @@ const FURNITURE = [
   new RegExp(`^(?:(?:published|updated|posted)\\b.{0,20})?(?:(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?,?\\s+)?(?:${MONTH}\\s+\\d{1,2}(?:,?\\s+\\d{4})?|\\d{1,2}\\s+${MONTH}\\s+\\d{4})(?:\\s*[|·•].{0,60}|\\s*(?:[,–—-]|at)?\\s*\\d{1,2}[:.]\\d{2}.{0,20})?$`, 'i'),
   /^\d+\s*min(?:ute)? read$/i, /^(?:©|\(c\)|copyright\b).{0,80}$/i, /^all rights reserved\.?$/i, /^advertisement$/i,
 ];
-const CONTACT = /^(?:(?:tel|phone|mobile|cell|fax)\b[.:]?\s*)?[+(]?\d[\d\s().-]{6,}$|^\S+@\S+\.\w+$/i;
+const CONTACT = /^(?:(?:(?:tel|phone|mobile|cell|fax)\b[.:]?|[mtphf][.:])\s*)?[+(]?\d[\d\s().-]{6,}$|^(?:(?:e-?mail|e)[.:]\s*)?\S+@\S+\.\w+$/i;
 const QUOTE_INTRO = /^on (?=.*(?:\d{4}|\d{1,2}:\d{2}|@)).{6,160} wrote:$/i; // 날짜나 주소가 있을 때만 — "On the last night he wrote:"는 본문
 const CHAT_STAMP = /^[A-Z][\w.'-]*(?: [A-Z][\w.'-]*){0,2}\s+\[?\d{1,2}:\d{2}\s?(?:AM|PM)\]?$/i; // 메신저의 "Jake 10:32 AM"
 const isFurniture = (l: string) => LYRIC_HEAD.test(l) || FURNITURE.some(re => re.test(l));
@@ -145,7 +145,7 @@ const NEEDS_OBJECT = /^(?:freeze|heat|chop|wash|clean|remove|hold|follow|share|v
 // 문장을 여는 말: "today | we are going to", "after six months | i could"
 const OPENER = /^(?:today|tonight|yesterday|tomorrow|first|next|then|once|sometimes|maybe|honestly|basically|actually|usually|now|finally|later|instead|anyway|otherwise|well|okay|ok|alright|so)$/i;
 // 뒤에 말이 더 와야 하는 낱말
-const HALF_WAY = /^(?:get|gets|getting|see|sees|saw|stay|stays|be|being|become|became|whatever|whoever|wherever|just|really|usually|always|also|very|too|sometimes|never|still|not|don't|about|around|over|another|every|each|some|any|more|most|only|even|sure|like|both|other|own|new|big|small|little|quick|good|great|real|whole|same|different|short|long|few|two|three|four|five|six|seven|eight|nine|ten|looks?|feels?|seems?|starting|started|want|wants|wanted|need|needs|going|trying|before|after|until|once|unless|since|while|although|near|under|between|during|without|than|not|no|who|these|those|don’t|doesn't|didn't|can't|won't)$/i;
+const HALF_WAY = /^(?:sounds?|tastes?|smells?|get|gets|getting|see|sees|saw|stay|stays|be|being|become|became|whatever|whoever|wherever|just|really|usually|always|also|very|too|sometimes|never|still|not|don't|about|around|over|another|every|each|some|any|more|most|only|even|sure|like|both|other|own|new|big|small|little|quick|good|great|real|whole|same|different|short|long|few|two|three|four|five|six|seven|eight|nine|ten|looks?|feels?|seems?|starting|started|want|wants|wanted|need|needs|going|trying|before|after|until|once|unless|since|while|although|near|under|between|during|without|than|not|no|who|these|those|don’t|doesn't|didn't|can't|won't)$/i;
 // 뒤에 명사가 오는 형용사
 const ADJECTIVE = /^(?:first|second|third|only|best|worst|better|favorite|favourite|happy|sad|nice|bad|old|young|high|low|full|main|early|late|hot|cold|easy|hard|simple|important|special|online|american|english|korean|local|public|free|real|next|last|previous|entire|certain|several|many|much|few|hundred|thousand|million|\w{3,}(?:ful|ous|ible|able|ical|less))$/i;
 const NUMBER_WORD = /^(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|half|percent)$/i;
@@ -189,6 +189,15 @@ function segmentWords(lines: string[]): string[] {
     if (/^(?:helps?|helped|lets?|makes?|made|tells?|told|shows?|showed|asks?|asked|gives?|gave|teach|taught)$/i.test(words[i - 2] || '') && /^(?:me|you|him|her|us|them|it)$/i.test(a) && !/^(?:and|but|so|because|then|now|okay)$/i.test(b)) cost += /^(?:how|what|where|why|when|if)$/i.test(b) ? 2 : 5; // helped me | get hired
     if (/^(?:show|tell|give|ask|teach|help|let|send|thank)$/i.test(a) && /^(?:you|me|him|her|us|them)$/i.test(b)) cost += 6; // show | you
     if (/^back$/i.test(b) && /^then$/i.test(after)) cost += 6;
+    if ((NUMBER_WORD.test(a) || /^\d+$/.test(a)) && /^(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?|times|people|percent)$/i.test(b)) cost += 6; // thirty | minutes
+    if (/^(?:takes?|took|costs?|needs?)$/i.test(a) && /^(?:more|less)$/i.test(b)) cost += 5; // it takes | more than
+    if (/^so$/i.test(b) && /^(?:many|much)$/i.test(after)) cost += 4; // saved us | so many times
+    if (/^it$/i.test(b) && /^let$/i.test(after)) cost += 5; // ignoring | it let me
+    if (/^(?:is|are|was|were)$/i.test(b) && !atEnd) cost += 4; // the first one | is
+    if (/^(?:before|after)$/i.test(b) && /^(?:bed|class|work|school|breakfast|lunch|dinner)$/i.test(after) && !atEnd) cost += 4; // thirty minutes | before bed
+    if (/^(?:starts?|started|stops?|stopped|keeps?|kept|enjoy|avoid)$/i.test(a) && /ing$/i.test(b)) cost += 5; // people start | ignoring
+    if (/^(?:up|out|off|down|on)$/i.test(a) && DETERMINER.test(b) && /^(?:sets?|setting|picks?|picked|turns?|turned|puts?|cleans?|cleaned|fills?|filled|finds?|found|figures?|figured|writes?|wrote|tries|tried|try|takes?|took|gives?|gave|makes?|made|brings?|brought)$/i.test(words[i - 2] || '') && !atEnd) cost += 4; // set up | our pipeline
+    if (/^an?$/i.test(words[i - 2] || '') && !starts && !atEnd) cost += 2; // an iced | coffee
     if (/^(?:and|or)$/i.test(b) && ADJECTIVE.test(after)) cost += 3; // clean | and simple
     if (/^is$/i.test(after) && /^(?:about|around)?$/i.test(/^\d/.test(words[i + 2] || '') ? '' : words[i + 2] || 'x') && /^[a-z]{3,}$/i.test(b) && !DETERMINER.test(a) && !ADJECTIVE.test(a)) cost -= 4; // of the month | rent is 1,200
     if (NUMBER_WORD.test(a) && NUMBER_WORD.test(b)) cost += 8; // twenty | five
@@ -417,7 +426,11 @@ function joinRanges(src: string[]): string[] {
     // "Saturday / - Sunday, 10 in the morning / - sunset." 마지막 줄에서만 문장이 끝난다
     const lastOfRun = isDash(src[i + 1]) && !isDash(src[i + 2]) && endsSentence((src[i + 1] || '').trim()) && !endsSentence(l.trim());
     if (wasChained && isDash(l) && !isDash(src[i + 1]) && endsSentence(l.trim())) { out[out.length - 1] = `${above.trimEnd()} ${l.trim()}`; return; }
-    const listed = BULLET.test(above) || (!(FROM_TAIL.test(above.trim()) && endsSentence(l.trim())) && isDash(src[i + 1]) && !((/,/.test(l) || wordsOf(l).length >= 4) && (isRange(l, src[i + 1]) || lastOfRun)));
+    // "Monday - Saturday, 9 a.m. / - 7 p.m. / - Fresh bread": 시각 하나만 든 줄은 목록이 아니라 범위의 끝이다
+    const clock = /^\s*[-–—]\s*\d{1,2}(?::\d{2})?\s*[ap]\.?m\b\.?\s*$/i;
+    const closesTime = clock.test(l) && !clock.test(src[i + 1] || '') && wordsOf(above).length >= 3 && /\d\s*[ap]\.?m\.?$/i.test(above.trim());
+    const listed = BULLET.test(above) || (!closesTime && !(FROM_TAIL.test(above.trim()) && endsSentence(l.trim())) && isDash(src[i + 1]) && !((/,/.test(l) || wordsOf(l).length >= 4) && (isRange(l, src[i + 1]) || lastOfRun)));
+    if (/\S\s(?:to|until|till)$/i.test(above.trim()) && !BULLET.test(l) && l.trim() && wordsOf(l).length <= 3 && /^\s*(?:[-–—•*]|\d+[.)])\s/.test(src[i + 1] || '')) { out[out.length - 1] = `${above.trimEnd()} ${l.trim()}`; return; }
     const openTime = /^\s*\d{1,2}(?::\d{2})?(?:\s*[ap]\.?m\.?)?\s*[-–—]\s*$/i.test(above) && /^\s*\d{1,2}:\d{2}/.test(l);
     const meridiem = /\b\d{1,2}(?::\d{2})?$/.test(above.trim()) && l.match(/^\s*((?:[AP]M\b|[ap]\.m\.|[ap]m\b)\S*)\s*(.*)$/); // 3:00 / PM
     const loneDash = /^\s*[-–—]\s*$/.test(l) && isRange(above, `${l.trim()} ${(src[i + 1] || '').trim()}`);
@@ -560,14 +573,28 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
      (!/[.!?,:]$/.test(l) || /\b(?:Inc|Ltd|Co|Corp|Jr|Sr|Ph\.?D|St|Ave|Rd|Blvd|Dr|Ln|Apt|Ste|Bldg|Fl)\.$/.test(l))
     && wordsOf(l).every(w => /^[^a-z]/.test(w) || /^(?:[a-z]+-(?:ro|gil|gu|dong|si|do),?|of|the|and|for|at|in|de|van|von)$/.test(w));
   const hasContact = signed.some(l => CONTACT.test(l.trim()) || KOREAN_ADDRESS.test(l));
-  const isKoreanName = (l: string) => hasContact && isKorean(l) && wordsOf(l).length <= 5 && !/[.!?~]$|(?:요|다|죠|까)$/.test(l);
+  const translated = signed.length === 2 && src.slice(0, lastClosing).some(l => isKorean(l));
+  const koreanSigned = hasContact || (signed.length > 1 && /^\s*[A-Z]/.test(signed[0]) && !translated);
+  const isKoreanName = (l: string) => koreanSigned && isKorean(l) && wordsOf(l).length <= 5 && !/[.!?~]$|(?:요|다|죠|까)$/.test(l);
   const isSigned = signed.length > 1 && signed.length <= 9 && (/^[A-Z]/.test(signed[0].trim()) || isKoreanName(signed[0].trim())) && src.slice(0, lastClosing).some(l => /[.!?]\s*$/.test(l))
     && signed.every(l => CONTACT.test(l.trim()) || isFurniture(l.trim()) || KOREAN_ADDRESS.test(l) || isKoreanName(l.trim()) || isNameLike(l.trim()));
   // 맺음말 바로 아래의 이름은 편지의 일부로 남긴다
-  const signatureFrom = isSigned ? src.findIndex((l, i) => i > lastClosing && /^\s*[A-Z]/.test(l)) + 1 : Infinity;
+  const nameAt = src.findIndex((l, i) => i > lastClosing && /^\s*[A-Z]/.test(l) && !CONTACT.test(l.trim()));
+  const hasName = nameAt >= 0 && (/^\s*[A-Z]/.test(signed[0]) || !/,|\b(?:team|dept|department|division|inc|ltd|corp|co)\b/i.test(src[nameAt])); // 한글 이름 아래의 "Sales Team, NexSales"는 이름이 아니다
+  const signatureFrom = !isSigned ? Infinity : hasName ? nameAt + 1 : lastClosing + 1;
+
+  // 맺음말 없이 글 끝에 붙은 "이서연 기자 / 메일 주소", "김민수 드림 / 행복베이커리 주식회사". 본문에 해석이 달린 글은 건드리지 않는다
+  let tailFrom = src.length;
+  if (!spoken && !editing && !byLine && !isSigned) {
+    const isTail = (l: string) => CONTACT.test(l) || KOREAN_ADDRESS.test(l) || (isKorean(l) && wordsOf(l).length <= 5 && !/[.!?~]$|(?:요|다|죠|까)$/.test(l));
+    while (tailFrom > 0 && (!src[tailFrom - 1].trim() || isTail(src[tailFrom - 1].trim()))) tailFrom--;
+    const tail = src.slice(tailFrom).map(l => l.trim()).filter(Boolean);
+    const signs = tail.some(l => CONTACT.test(l) || KOREAN_ADDRESS.test(l) || /(?:드림|올림|기자|주식회사)$|^(?:주식회사|\(주\))/.test(l));
+    if (!signs || !tail.some(l => isKorean(l)) || !src.slice(0, tailFrom).some(l => /[.!?,]\s*$/.test(l)) || src.slice(0, tailFrom).some(l => isKorean(l))) tailFrom = src.length;
+  }
 
   src.forEach((original, i) => {
-    if ((i >= signatureFrom || (signatureFrom < Infinity && i > lastClosing && isKorean(original))) && original.trim()) { off(original.trim()); return; }
+    if ((i >= tailFrom || i >= signatureFrom || (signatureFrom < Infinity && i > lastClosing && isKorean(original))) && original.trim()) { off(original.trim()); return; }
     let l = original;
     const bare = l.trim();
     const before = previous;
