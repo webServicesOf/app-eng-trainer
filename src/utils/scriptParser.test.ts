@@ -55,7 +55,7 @@ test('영어가 없거나 비면 빈 결과', () => {
 test('제목 제안과 편집 왕복', () => {
   const s = parseScript("Anna: One two three four five six seven eight. Fine.\nBen: Okay.\n좋아.").sentences;
   expect(suggestTitle(s)).toBe('One two three four five six seven eight');
-  expect(parseScript(toEditableText(s), 'line').sentences).toEqual(s);
+  expect(parseScript(toEditableText(s), 'line', { editing: true, speakers: ['Anna', 'Ben'] }).sentences).toEqual(s);
 });
 
 test('효과음·화자 표시·머리말은 문장이 아니다', () => {
@@ -106,7 +106,7 @@ test('한글 꼬리표·번호·안내 줄', () => {
 });
 
 test('유튜브 챕터 제목과 여러 줄 자막', () => {
-  expect(texts("Intro\n0:00\nGood morning.\n0:04\nLet us talk.\nWhy screens matter\n2 minutes, 5 seconds\n2:05\nThe problem is light.\n2:09\nTry it.\nShow less")).toEqual(['Good morning.', 'Let us talk.', 'The problem is light.', 'Try it.']);
+  expect(texts("Intro\n0:00\nGood morning.\n0:04\nLet us talk.\nWhy screens matter\n2 minutes, 5 seconds\n2:05\nThe problem is light.\n2:09\nTry it.\nShow less")).toEqual(['Good morning.', 'Let us talk.', 'Why screens matter', 'The problem is light.', 'Try it.']);
   expect(texts('0:00\nWe went to\nNew York City\n0:04\nand then to\nLos Angeles\n0:08\nto see my friend.')).toEqual(['We went to New York City and then to Los Angeles to see my friend.']);
 });
 
@@ -119,4 +119,52 @@ test('메일 인용·서명, 기자 줄, 자막 음악', () => {
   expect(texts('City Opens Park\nBy Daniel Ortiz | Metro Desk\n\nThe park opened. Kids love it.')).toEqual(['City Opens Park', 'The park opened.', 'Kids love it.']);
   expect(parseScript('1\n00:00:01,000 --> 00:00:02,000\n♪ upbeat music ♪\n\n2\n00:00:03,000 --> 00:00:04,000\nMIKE: (sighs) Can you share your screen?').sentences.map(s => [s.speaker, s.text])).toEqual([['MIKE', 'Can you share your screen?']]);
   expect(texts('(Intro)\nhold me now\nunder the sky\n\n(Hook)\nwe run away\ntonight again')).toEqual(['hold me now', 'under the sky', 'we run away', 'tonight again']);
+});
+
+const shown = (raw: string) => parseScript(raw).rows.map(r => (r.off ? `~${r.text}` : r.text));
+
+test('뺀 줄은 숨기지 않고, 읽을 내용은 빼지 않는다', () => {
+  expect(shown('How old are you?\n22\nWhat year were you born?\n2004\nCool.')).toEqual(['How old are you?', '22', 'What year were you born?', '2004', 'Cool.']);
+  expect(shown('Take this twice a day [after meals].\nWe land at [3 p.m.] today.\n[Honestly, it was fun.]')).toEqual(['Take this twice a day [after meals].', 'We land at [3 p.m.] today.', 'Honestly, it was fun.']);
+  expect(shown('0:00\nWe packed the car at dawn.\n0:04\nMy brother forgot the map.\nTypical Kevin\n0:08\nSo we drove north anyway.\nShow less')).toEqual(['We packed the car at dawn.', 'My brother forgot the map.', 'Typical Kevin', 'So we drove north anyway.', '~Show less']);
+  expect(shown('We were tired.\nOn Christmas morning my granddaughter wrote:\nI miss you.\n- 3 -\nWe cried.')).toEqual(['We were tired.', 'On Christmas morning my granddaughter wrote: I miss you.', '~- 3 -', 'We cried.']);
+});
+
+test('따로 쓴 줄은 앞뒤 문장과 합치지 않는다', () => {
+  expect(shown('Night Buses to Return on Route 14\nHannah Cho, Transport Correspondent\n\nNight bus service on Route 14 will return on Monday after a three-year break.\nImage source, Getty Images\nImage caption, A bus waits at Central Station\n\nRead more: Council budget explained\nThe transit agency will review the service in six months.')).toEqual([
+    'Night Buses to Return on Route 14', 'Hannah Cho, Transport Correspondent', 'Night bus service on Route 14 will return on Monday after a three-year break.', 'Image source, Getty Images', 'Image caption, A bus waits at Central Station', 'Read more: Council budget explained', 'The transit agency will review the service in six months.']);
+  expect(shown('Thank you for your kind reply. My daughter\nhelped me write this letter, and we hope that\nJinsoo will visit us in the spring.')).toEqual(['Thank you for your kind reply.', 'My daughter helped me write this letter, and we hope that Jinsoo will visit us in the spring.']);
+  expect(shown('we open at nine every day\nplease wait to be seated\nno outside food or drinks\nask us about the daily special')).toHaveLength(4);
+});
+
+test('수업 자료', () => {
+  const p = parseScript("■ 7주차 – 병원 영어 ■\n[워밍업]\n1) What seems to be the problem? (어디가 불편하세요?)\n2) I have a sore throat. / 목이 아파요\nDoctor: Any allergies?\nPatient: No.\nPatient: OK (고개 끄덕이며)\n* 중요: take medicine = 약을 먹다\nQ: What's your temperature?\nA: 38.5\nVocabulary\nsore 아픈\nfever 열\n★ Review ★\nGet well soon!!");
+  expect(p.rows.filter(r => r.off).map(r => r.text)).toEqual(['■ 7주차 – 병원 영어 ■', '[워밍업]']);
+  expect(p.sentences.map(s => [s.speaker, s.text, s.memo])).toEqual([
+    [undefined, 'What seems to be the problem?', '어디가 불편하세요?'], [undefined, 'I have a sore throat.', '목이 아파요'], ['Doctor', 'Any allergies?', undefined], ['Patient', 'No.', undefined],
+    ['Patient', 'OK', '고개 끄덕이며'], [undefined, 'take medicine', '약을 먹다'], ['Q', "What's your temperature?", undefined], ['A', '38.5', undefined], [undefined, 'Vocabulary', undefined],
+    [undefined, 'sore', '아픈'], [undefined, 'fever', '열'], [undefined, '★ Review ★', undefined], [undefined, 'Get well soon!!', undefined]]);
+});
+
+test('화자 표시는 그 줄에만', () => {
+  const who = (raw: string) => parseScript(raw).sentences.map(s => [s.speaker, s.text]);
+  expect(who('Q: Why now?\nA: Because we are No. 1.\nChorus members will join us at 5 p.m. Please stay.\nNote: parking is free after 6 p.m.\nThank you.')).toEqual([['Q', 'Why now?'], ['A', 'Because we are No. 1.'], [undefined, 'Chorus members will join us at 5 p.m.'], [undefined, 'Please stay.'], [undefined, 'Note: parking is free after 6 p.m.'], [undefined, 'Thank you.']]);
+  expect(who('Q. What about you?\nA. I got a C. Music helps me too.')).toEqual([['Q', 'What about you?'], ['A', 'I got a C.'], ['A', 'Music helps me too.']]);
+  expect(who("1\n00:00:02,600 --> 00:00:05,000\nSARAH: Morning, everyone.\nLet's start.\n\n2\n00:00:05,100 --> 00:00:08,000\nThe API (the old one) still fails on\nFriday.")).toEqual([['SARAH', 'Morning, everyone.'], [undefined, "Let's start."], [undefined, 'The API (the old one) still fails on Friday.']]);
+});
+
+test('말 중간에서 끊긴 자동 자막', () => {
+  const raw = "0:00\nhey everyone welcome back to the channel\n0:03\ntoday we're going to talk about how to\n0:06\nhandle a complaint from a customer the\n0:09\nfirst thing you want to do is just listen\n0:12\ndon't interrupt them even if you think\n0:15\nthey're wrong once they're done you can\n0:18\nsay i'm really sorry about that let me\n0:21\nsee what i can do for you and then\n0:24\noffer a refund or a replacement\n0:27\n[Music]\n0:30\nthanks so much for watching\n0:33\nsee you next time";
+  const p = texts(raw);
+  p.forEach(x => { expect(x.split(' ').length).toBeLessThanOrEqual(18); expect(x).not.toMatch(/ (?:the|can|me|then|to)$/); });
+  expect(p.join(' ')).toBe(raw.split('\n').filter(l => !/^(?:\d|\[)/.test(l)).join(' ')); // 빠진 말 없음
+});
+
+test('가사 머리표와 괄호 가사', () => {
+  expect(shown("(Verse 1)\nstreetlights hum a lazy tune\n(but you don't call)\n\nPre-Chorus\nand i keep waiting\n\n(Chorus) x2\nstay with me (stay with me)\n\nOutro:\n(oh oh oh)\ngoodbye")).toEqual(['~(Verse 1)', 'streetlights hum a lazy tune', "(but you don't call)", '~Pre-Chorus', 'and i keep waiting', '~(Chorus) x2', 'stay with me (stay with me)', '~Outro:', '(oh oh oh)', 'goodbye']);
+});
+
+test('저장한 대본을 고칠 때는 아무것도 빼지 않는다', () => {
+  const raw = '22\nIntro\n[Picture]\nSARAH: Hi.\nNote: ok.';
+  expect(parseScript(raw, 'line', { editing: true, speakers: ['SARAH'] }).sentences.map(s => s.text)).toEqual(['22', 'Intro', '[Picture]', 'Hi.', 'Note: ok.']);
 });
