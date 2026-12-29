@@ -560,3 +560,15 @@ test('from으로 시작한 범위, 한글 주소가 든 서명, 자막 속 숫�
   const rows = shown(cues.map((l, i) => `0:0${i * 3}\n${l}`).join('\n'));
   ['season it with', 'twenty five minutes'].forEach(p => expect(rows.some(r => r.includes(p))).toBe(true));
 });
+
+test('한글 회사명이 든 서명, 목록 앞의 범위, 자막 속 구동사', () => {
+  const signed = parseScript('Dear parents,\nPlease bring an umbrella.\n우산을 챙겨 주세요.\nBest,\nJisoo Kim\n써니 영어학원\n서울시 마포구 월드컵로 25 2층').rows;
+  expect(signed.filter(r => r.off).map(r => r.text)).toEqual(['써니 영어학원', '서울시 마포구 월드컵로 25 2층']);
+  expect(signed.find(r => r.text === 'Please bring an umbrella.')?.memo).toBe('우산을 챙겨 주세요.');
+  // 해석을 단 편지는 그대로 둔다
+  const letter = parseScript('See you.\n또 봐요.\nThank you,\n감사합니다\nAnna\n안나').rows;
+  expect(letter.map(r => [r.text, r.memo])).toEqual([['See you.', '또 봐요.'], ['Thank you,', '감사합니다'], ['Anna', '안나']]);
+  expect(shown('Office hours run from 9\n- 5 daily.\n- Bring your laptop\n- Restart the server')).toEqual(['Office hours run from 9 - 5 daily.', 'Bring your laptop', 'Restart the server']);
+  const cues = ['my older brother spent six months in canada and', 'he told me that he picked up a lot of', 'expressions just by talking to his roommates every night'];
+  expect(shown(cues.map((l, i) => `0:${18 + i * 3}\n${l}`).join('\n')).some(r => r.includes('picked up a lot of expressions'))).toBe(true);
+});

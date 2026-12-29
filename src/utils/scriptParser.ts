@@ -141,11 +141,11 @@ const LINE_START = /^(?:let|let's|thanks|thank|hi|hello|please|first|second|next
 const BARE_VERB = /^(?:watch|mix|stir|pour|bake|bring|listen|learn|practice|open|close|pay|save|move|play|put|make|get|give|take|bring|use|keep|call|try|go|come|do|say|see|look|start|stop|turn|leave|send|write|read|ask|tell|check|add|wait|run|let|have|need|want|feel|help|work|eat|drink|sleep|buy)$/i;
 const STREET = /^(?:Street|St|Road|Rd|Avenue|Ave|Lane|Drive|Boulevard|Blvd|Hill|Square|Park|Station|Airport|Hospital|University)\b(?!\s+(?:is|was|has)\b)/;
 const PLACE_HEAD = /\s(?:New|North|South|West|East|San|Santa|Los|Las|Saint|Mount|Lake|Fort)$/;
-const NEEDS_OBJECT = /^(?:check|season|recommend|handle|love|loves|pack|pick|cut|cook|choose|include|includes|explain|describe|say|rent|catch|save|read|add|cost|costs|started|tried|put|make|get|give|take|bring|use|need|show|tell|buy|send)$/i;
+const NEEDS_OBJECT = /^(?:freeze|heat|chop|wash|clean|remove|hold|follow|share|visit|check|season|recommend|handle|love|loves|pack|pick|cut|cook|choose|include|includes|explain|describe|say|rent|catch|save|read|add|cost|costs|started|tried|put|make|get|give|take|bring|use|need|show|tell|buy|send)$/i;
 // 문장을 여는 말: "today | we are going to", "after six months | i could"
-const OPENER = /^(?:today|tonight|yesterday|tomorrow|first|next|then|once|sometimes|maybe|honestly|basically|actually|usually|now|finally|later|instead|anyway|well|okay|ok|alright|so)$/i;
+const OPENER = /^(?:today|tonight|yesterday|tomorrow|first|next|then|once|sometimes|maybe|honestly|basically|actually|usually|now|finally|later|instead|anyway|otherwise|well|okay|ok|alright|so)$/i;
 // 뒤에 말이 더 와야 하는 낱말
-const HALF_WAY = /^(?:stay|stays|be|being|become|became|whatever|whoever|wherever|just|really|usually|always|also|very|too|sometimes|never|still|not|don't|about|around|over|another|every|each|some|any|more|most|only|even|sure|like|both|other|own|new|big|small|little|quick|good|great|real|whole|same|different|short|long|few|two|three|four|five|six|seven|eight|nine|ten|looks?|feels?|seems?|starting|started|want|wants|wanted|need|needs|going|trying|before|after|until|once|unless|since|while|although|near|under|between|during|without|than|not|no|who|these|those|don’t|doesn't|didn't|can't|won't)$/i;
+const HALF_WAY = /^(?:get|gets|getting|see|sees|saw|stay|stays|be|being|become|became|whatever|whoever|wherever|just|really|usually|always|also|very|too|sometimes|never|still|not|don't|about|around|over|another|every|each|some|any|more|most|only|even|sure|like|both|other|own|new|big|small|little|quick|good|great|real|whole|same|different|short|long|few|two|three|four|five|six|seven|eight|nine|ten|looks?|feels?|seems?|starting|started|want|wants|wanted|need|needs|going|trying|before|after|until|once|unless|since|while|although|near|under|between|during|without|than|not|no|who|these|those|don’t|doesn't|didn't|can't|won't)$/i;
 // 뒤에 명사가 오는 형용사
 const ADJECTIVE = /^(?:first|second|third|only|best|worst|better|favorite|favourite|happy|sad|nice|bad|old|young|high|low|full|main|early|late|hot|cold|easy|hard|simple|important|special|online|american|english|korean|local|public|free|real|next|last|previous|entire|certain|several|many|much|few|hundred|thousand|million|\w{3,}(?:ful|ous|ible|able|ical|less))$/i;
 const NUMBER_WORD = /^(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|half|percent)$/i;
@@ -172,8 +172,8 @@ function segmentWords(lines: string[]): string[] {
     const a = words[i - 1]; const b = words[i];
     const atEnd = trusted && lineEnd.has(i);
     const after = words[i + 1] || '';
-    const opens = SUBJECT_START.test(after) && ((OPENER.test(b) && !(/^[a-z]/.test(b) && /^(?!I\b)[A-Z]/.test(after))) || /^\d{1,2}:\d{2}$/.test(b)); // "yourself first | Here's"의 first는 뒤 문장을 열지 않는다
-    const starts = opens || CLAUSE_START.test(b) || SUBJECT_START.test(b) || /^(?:please|never)$/i.test(b) || (/^let$/i.test(b) && /^me$/i.test(after)) || (BARE_VERB.test(b) && /^(?:this|it|him|me|them)$/i.test(after) && !/^(?:to|can|could|will|would|should|must|might|may|not|don't|and|or|i|you|we|they)$/i.test(a)) || (atEnd && LINE_START.test(b));
+    const opens = (SUBJECT_START.test(after) && ((OPENER.test(b) && !(/^[a-z]/.test(b) && /^(?!I\b)[A-Z]/.test(after))) || /^\d{1,2}:\d{2}$/.test(b))) || (/^once$/i.test(b) && /^(?:everything|the|that|this|you|it|we|they|i|he|she|your|my)$/i.test(after)); // "yourself first | Here's"의 first는 뒤 문장을 열지 않는다
+    const starts = opens || CLAUSE_START.test(b) || SUBJECT_START.test(b) || /^(?:please|never|thanks|welcome)$/i.test(b) || (/^let$/i.test(b) && /^me$/i.test(after)) || (BARE_VERB.test(b) && /^(?:this|it|him|me|them)$/i.test(after) && !/^(?:to|can|could|will|would|should|must|might|may|not|don't|and|or|i|you|we|they)$/i.test(a)) || (atEnd && LINE_START.test(b));
     let cost = trusted ? 2 : 4;
     if (!trusted && lineEnd.has(i)) cost -= starts ? 1.5 : opensNoun(i) ? 1.25 : 0.5;
     if (!trusted && starts) cost -= 2;
@@ -184,7 +184,13 @@ function segmentWords(lines: string[]): string[] {
     if (/^(?:back then|pull requests?)$/i.test(`${a} ${b}`)) cost += 6;
     if (/^(?:every|last|next|this|one)$/i.test(words[i - 2] || '') && SUBJECT_START.test(b) && !atEnd) cost += 4; // every november | she calls
     if (/^(?:a|an)$/i.test(b) && !atEnd) cost += 3; // grab | a quick dinner
-    if (/^(?:and|or)$/i.test(b) && !atEnd && !SUBJECT_START.test(after) && !CLAUSE_START.test(after) && !BARE_VERB.test(after) && !DETERMINER.test(after) && !OPENER.test(after) && !/(?:ed|ing|ly)$/i.test(after)) cost += 2.5; // salt | and pepper
+    if (/^(?:and|or)$/i.test(b) && !atEnd && !SUBJECT_START.test(after) && !CLAUSE_START.test(after) && !BARE_VERB.test(after) && !DETERMINER.test(after) && !OPENER.test(after) && !/(?:ed|ing|ly)$/i.test(after)) cost += 4.5; // salt | and pepper
+    if (/^(?:says?|said|told|tells|thinks)$/i.test(b) && !atEnd) cost += 5; // my teacher | says
+    if (/^(?:helps?|helped|lets?|makes?|made|tells?|told|shows?|showed|asks?|asked|gives?|gave|teach|taught)$/i.test(words[i - 2] || '') && /^(?:me|you|him|her|us|them|it)$/i.test(a) && !/^(?:and|but|so|because|then|now|okay)$/i.test(b)) cost += /^(?:how|what|where|why|when|if)$/i.test(b) ? 2 : 5; // helped me | get hired
+    if (/^(?:show|tell|give|ask|teach|help|let|send|thank)$/i.test(a) && /^(?:you|me|him|her|us|them)$/i.test(b)) cost += 6; // show | you
+    if (/^back$/i.test(b) && /^then$/i.test(after)) cost += 6;
+    if (/^(?:and|or)$/i.test(b) && ADJECTIVE.test(after)) cost += 3; // clean | and simple
+    if (/^is$/i.test(after) && /^(?:about|around)?$/i.test(/^\d/.test(words[i + 2] || '') ? '' : words[i + 2] || 'x') && /^[a-z]{3,}$/i.test(b) && !DETERMINER.test(a) && !ADJECTIVE.test(a)) cost -= 4; // of the month | rent is 1,200
     if (NUMBER_WORD.test(a) && NUMBER_WORD.test(b)) cost += 8; // twenty | five
     if (/^(?:it|you|them|this|that)$/i.test(b) && /^(?:to|with|in|on|for|at|from|into|up|out|off|down|over|by|as|and|or|so|again|before|after)$/i.test(after)) cost += 6; // season | it with
     if (/^(?:see|show|shows|know|knows|tell|ask|understand|remember|learn|about|is|exactly)$/i.test(a) && /^(?:what|how|where|why|who|when|if)$/i.test(b)) cost += 5; // let me see | what i can do
@@ -210,7 +216,7 @@ function segmentWords(lines: string[]): string[] {
     if (/^[$₩€£]?\d[\d.,]*$/.test(a) || (MONTH_END.test(a) && /^\d/.test(b))) cost += 5; // 1,200 | dollars, January | 5th
     if (/^[-–—]$/.test(a)) cost += 5; // 300 - | 400
     if (/^[$₩€£]?\d/.test(b) && /^(?:takes?|took|costs?|about|around|only|another|like|just|last|next|over|under|every)$/i.test(a)) cost += 5; // it takes | 10 minutes
-    if (/^(?:go|goes|going|went|come|comes|came|get|got|pick|put|turn|turned|find|set|hang|hanging|stay|stayed|wake|woke|free|work|head|sit|stand)$/i.test(a) && PARTICLE.test(b)) cost += 4; // go | out
+    if (/^(?:go|goes|going|gone|went|come|comes|coming|came|get|gets|getting|got|puts?|putting|find|found|sets?|setting|stood|sat|woke|free|gave|gives?|giving|took|takes?|taking|grew|grown|ran|runs?|running|brought|broke|broken|kept|(?:pick|turn|hang|stay|work|head|sit|stand|wake|clean|call|look|show|sign|start|end|open|close|check|write|move|back|fill|warm|cool|slow|speed|break|bring|keep|grow|dress|mess|line|log|shut|cut)(?:s|ed|ing)?|hung)$/i.test(a) && PARTICLE.test(b)) cost += 4; // go | out
     if (/^(?:and|or)$/i.test(b) && BARE_VERB.test(words[i + 1] || '')) cost += 3; // keep it short | and put
     if (BARE_VERB.test(b) && /[a-z]{2}s$/i.test(a) && !/(?:ss|us|is|'s|’s|always|sometimes|thanks|yes|minutes|hours|days|weeks|times|emails)$/i.test(a)) cost += 5; // savings | go out
     if (/^(?:think|thinks|thought|guess|believe|know|knew|hope|means?|said|says)$/i.test(a) && SUBJECT_START.test(b)) cost += 4; // why I think | we should
@@ -411,7 +417,7 @@ function joinRanges(src: string[]): string[] {
     // "Saturday / - Sunday, 10 in the morning / - sunset." 마지막 줄에서만 문장이 끝난다
     const lastOfRun = isDash(src[i + 1]) && !isDash(src[i + 2]) && endsSentence((src[i + 1] || '').trim()) && !endsSentence(l.trim());
     if (wasChained && isDash(l) && !isDash(src[i + 1]) && endsSentence(l.trim())) { out[out.length - 1] = `${above.trimEnd()} ${l.trim()}`; return; }
-    const listed = BULLET.test(above) || (isDash(src[i + 1]) && !((/,/.test(l) || wordsOf(l).length >= 4) && (isRange(l, src[i + 1]) || lastOfRun)));
+    const listed = BULLET.test(above) || (!(FROM_TAIL.test(above.trim()) && endsSentence(l.trim())) && isDash(src[i + 1]) && !((/,/.test(l) || wordsOf(l).length >= 4) && (isRange(l, src[i + 1]) || lastOfRun)));
     const openTime = /^\s*\d{1,2}(?::\d{2})?(?:\s*[ap]\.?m\.?)?\s*[-–—]\s*$/i.test(above) && /^\s*\d{1,2}:\d{2}/.test(l);
     const meridiem = /\b\d{1,2}(?::\d{2})?$/.test(above.trim()) && l.match(/^\s*((?:[AP]M\b|[ap]\.m\.|[ap]m\b)\S*)\s*(.*)$/); // 3:00 / PM
     const loneDash = /^\s*[-–—]\s*$/.test(l) && isRange(above, `${l.trim()} ${(src[i + 1] || '').trim()}`);
@@ -553,13 +559,15 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
   const isNameLike = (l: string) => wordsOf(l).length <= (/\d.*,|,.*\d/.test(l) ? 12 : 7) && (/^[A-Z]/.test(l) || /^#?\d+[A-Za-z]{0,2}(?:-\d+)?,?\s+[\dA-Z]/.test(l)) && // 5F, 12 Teheran-ro
      (!/[.!?,:]$/.test(l) || /\b(?:Inc|Ltd|Co|Corp|Jr|Sr|Ph\.?D|St|Ave|Rd|Blvd|Dr|Ln|Apt|Ste|Bldg|Fl)\.$/.test(l))
     && wordsOf(l).every(w => /^[^a-z]/.test(w) || /^(?:[a-z]+-(?:ro|gil|gu|dong|si|do),?|of|the|and|for|at|in|de|van|von)$/.test(w));
-  const isSigned = signed.length > 1 && signed.length <= 8 && /^[A-Z]/.test(signed[0].trim()) && src.slice(0, lastClosing).some(l => /[.!?]\s*$/.test(l))
-    && signed.every(l => CONTACT.test(l.trim()) || isFurniture(l.trim()) || KOREAN_ADDRESS.test(l) || isNameLike(l.trim()));
+  const hasContact = signed.some(l => CONTACT.test(l.trim()) || KOREAN_ADDRESS.test(l));
+  const isKoreanName = (l: string) => hasContact && isKorean(l) && wordsOf(l).length <= 5 && !/[.!?~]$|(?:요|다|죠|까)$/.test(l);
+  const isSigned = signed.length > 1 && signed.length <= 9 && (/^[A-Z]/.test(signed[0].trim()) || isKoreanName(signed[0].trim())) && src.slice(0, lastClosing).some(l => /[.!?]\s*$/.test(l))
+    && signed.every(l => CONTACT.test(l.trim()) || isFurniture(l.trim()) || KOREAN_ADDRESS.test(l) || isKoreanName(l.trim()) || isNameLike(l.trim()));
   // 맺음말 바로 아래의 이름은 편지의 일부로 남긴다
-  const signatureFrom = isSigned ? src.findIndex((l, i) => i > lastClosing && !!l.trim()) + 1 : Infinity;
+  const signatureFrom = isSigned ? src.findIndex((l, i) => i > lastClosing && /^\s*[A-Z]/.test(l)) + 1 : Infinity;
 
   src.forEach((original, i) => {
-    if (i >= signatureFrom && original.trim()) { off(original.trim()); return; }
+    if ((i >= signatureFrom || (signatureFrom < Infinity && i > lastClosing && isKorean(original))) && original.trim()) { off(original.trim()); return; }
     let l = original;
     const bare = l.trim();
     const before = previous;
