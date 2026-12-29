@@ -350,3 +350,30 @@ test('어떤 폭으로 접힌 글에서도 내용을 빼지 않는다', () => {
   });
   expect(same / total).toBeGreaterThan(0.99);
 });
+
+test('낱말이나 숫자 가운데서 바뀐 줄을 잇는다', () => {
+  expect(shown('The meeting is at 10:\n30. See you there.')).toEqual(['The meeting is at 10:30.', 'See you there.']);
+  expect(shown('That comes to $24.\n50 with tax.')).toEqual(['That comes to $24.50 with tax.']);
+  expect(shown('Prices rose 2.\n5 percent.')).toEqual(['Prices rose 2.5 percent.']);
+  expect(shown('We ship on 12/\n03 at noon.')).toEqual(['We ship on 12/03 at noon.']);
+  expect(shown('Please read the infor-\nmation pack before our meet-\ning on Friday.\nIt is a well-\nknown problem.')).toEqual(['Please read the information pack before our meeting on Friday.', 'It is a well-known problem.']);
+  expect(shown('My sister now lives at 15 Oak\nStreet near the old station.')).toEqual(['My sister now lives at 15 Oak Street near the old station.']);
+  expect(shown('I saw room 3.\n5 people came.')).toEqual(['I saw room 3.', '5 people came.']);
+});
+
+test('글 끝의 번호 목록이 앞의 접힌 줄을 막지 않는다', () => {
+  expect(shown('Mom bought two\napples and ten\noranges. They cost three\ndollars - not too\nmuch!\n1. apple 사과\n2. orange 오렌지')).toEqual(['Mom bought two apples and ten oranges.', 'They cost three dollars - not too much!', 'apple', 'orange']);
+});
+
+test('구두점과 빈칸 어디에서 줄이 바뀌어도 내용을 빼지 않는다', () => {
+  const squash = (s: string) => s.replace(/\s/g, '');
+  samples.forEach(sample => {
+    for (let i = 1; i < sample.length - 1; i++) {
+      const space = sample[i] === ' ';
+      if (!space && (!/[-:.,/]/.test(sample[i]) || !/[A-Za-z0-9]/.test(sample[i + 1]) || /https?:|@/.test(sample.slice(Math.max(0, i - 20), i + 20)))) continue;
+      const { rows } = parseScript(`${sample.slice(0, space ? i : i + 1)}\n${sample.slice(i + 1)}`);
+      expect(rows.filter(r => r.off)).toEqual([]);
+      expect(squash(rows.map(r => r.text).join(''))).toBe(squash(sample));
+    }
+  });
+});

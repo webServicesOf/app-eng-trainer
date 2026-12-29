@@ -148,6 +148,7 @@ function segmentWords(lines: string[]): string[] {
     if (/^me$/i.test(a) && /^let$/i.test(words[i - 2] || '')) cost += 6; // let me | see
     if (NEVER_LAST.test(a) && !(/^you$/i.test(a) && starts)) cost += 6;
     if (CONTINUES.test(b)) cost += 3;
+    if (/^[$₩€£]?\d[\d.,]*$/.test(a) || (MONTH_END.test(a) && /^\d/.test(b))) cost += 5; // 1,200 | dollars, January | 5th
     if (NEEDS_OBJECT.test(a)) cost += 4; // put | the deadline
     if (/^(?:it|this|that|there)$/i.test(a) && (/,$/.test(words[i - 2] || '') || CLAUSE_START.test(words[i - 2] || ''))) cost += 6; // honestly, it | worked
     if (SUBJECT_START.test(b) && !atEnd && words.slice(Math.max(0, i - 3), i).some(w => /^the$/i.test(w))) cost += 4; // the first thing | you want
@@ -194,19 +195,42 @@ function splitTranslation(l: string): { en: string; ko: string } | null {
 const HANGUL_G = /[가-힣]/g;
 const ARROW_HEAD = /^[\s→⇒➡▶\ufe0f=>:-]+/; // 해석 줄 머리의 화살표
 
-interface Line { text: string; kind: 'en' | 'ko' | 'off'; breakBefore: boolean; speaker?: string }
+interface Line { text: string; kind: 'en' | 'ko' | 'off'; breakBefore: boolean; speaker?: string; item?: boolean }
 
 const endsSentence = (t: string) => /[.!?…]["'”’)\]]*$/.test(t) || /[\ud83c-\ud83e][\udc00-\udfff]\ufe0f?$/.test(t); // 이모지로 끝난 줄도 끝난 문장
 const startsLower = (t: string) => /^["'“‘(]?[a-z]/.test(t);
+
+// 하이픈 뒤가 이런 모양이면 낱말의 뒷토막이다: infor-/mation, meet-/ing. 확실하지 않으면 하이픈을 남긴다 (well-/known)
+const WORD_TAIL = /^[a-z]{0,4}(?:tions?|sions?|ments?|ness|ing|ity|ences?|ances?|able|ible|ly|al|ous|ive|ed|ies|gy|cal|tures?|sures?)\b/;
+const WHOLE_WORD = /^(?:making|being|looking|going|saving|taking|eating|using|paced|based|sized|aged|made|led|fed|ally|ally's|only|family|city|sealed|needed|red|bed)\b/;
+const KEEPS_HYPHEN = /(?:^|[\s-])(?:well|self|co|ex|non|re|pre|half|all|long|short|high|low|old|new|full|part|hard|easy|good|far|ever|never|ill|semi|anti|multi|cross|time|life|(?:twen|thir|for|fif|six|seven|eigh|nine)ty)-$/i;
+/** 낱말이나 숫자 가운데서 바뀐 줄을 잇는다. 이을 자리가 아니면 null */
+function glue(prev: string, next: string): string | null {
+  if (/[A-Za-z]-$/.test(prev) && /^[a-z]/.test(next)) return WORD_TAIL.test(next) && !WHOLE_WORD.test(next) && !KEEPS_HYPHEN.test(prev) ? prev.slice(0, -1) + next : prev + next;
+  if (/\d[-–/]$/.test(prev) && /^\d/.test(next)) return prev + next;
+  if (/\d,$/.test(prev) && /^\d{3}\b/.test(next)) return prev + next;
+  if (/(?:^|\s)\d{1,2}:$/.test(prev) && /^\d{2}\b(?!:)/.test(next)) return prev + next;
+  if (/[$₩€£]\d[\d,]*\.$/.test(prev) && /^\d{2}\b/.test(next)) return prev + next;
+  if (/\d\.$/.test(prev) && /^\d+\s?(?:%|percent|million|billion|trillion|dollars|km|kg|miles?|points?)/i.test(next)) return prev + next;
+  return null;
+}
+/** 토막 난 줄을 앞줄에 붙인다 */
+function glueLines(src: string[]): string[] {
+  return src.reduce((out: string[], line) => {
+    const joined = out.length ? glue(out[out.length - 1].trimEnd(), line.trim()) : null;
+    return joined === null ? [...out, line] : [...out.slice(0, -1), joined];
+  }, []);
+}
 
 /** 대본 창에서 이미 저장한 대본을 고칠 때는 아무 줄도 자동으로 빼지 않는다 */
 interface ParseOptions { editing?: boolean; speakers?: string[] }
 
 /** 붙여넣은 대본(일반 글·유튜브 스크립트·SRT/VTT·영한 대역)을 학습 문장으로 바꾼다. */
 export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = false, speakers = [] }: ParseOptions = {}): ParsedScript {
-  const src = raw.replace(/\r\n?/g, '\n').replace(/[\u200b\ufeff]/g, '').replace(/\u00a0/g, ' ').split('\n');
+  const pasted = raw.replace(/\r\n?/g, '\n').replace(/[\u200b\ufeff]/g, '').replace(/\u00a0/g, ' ').split('\n');
+  const isSubtitle = !editing && pasted.some(l => CUE_TIMING.test(l));
+  const src = editing || isSubtitle ? pasted : glueLines(pasted);
   const filled = src.filter(l => l.trim()).length;
-  const isSubtitle = !editing && src.some(l => CUE_TIMING.test(l));
   // "7:30 is too early." 같은 문장을 지키기 위해, 시간으로 시작하는 줄이 2개 이상일 때만 시간 표시로 본다
   const timedLines = src.filter(l => LEADING_TIME.test(l)).length;
   const stripTimes = !editing && !isSubtitle && timedLines >= 2 && timedLines >= filled * 0.2;
@@ -303,7 +327,8 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
     const n = Number(l.match(NUMBERED)?.[1] || 0);
     const lone = n > 1 ? !numbers.has(n - 1) && !numbers.has(n + 1) : dashes === 1 && /^\s*[-–—]\s+[a-z]/.test(l); // 줄표도 하나뿐이면 문장 속 줄표
     const wrappedMark = lone && !!above && !endsSentence(above) && !/:$/.test(above);
-    if (!editing && BULLET.test(l) && !wrappedMark) { l = l.replace(BULLET, '').replace(KOREAN_TAG, '').trim(); breakBefore = true; }
+    const item = !editing && BULLET.test(l) && !wrappedMark;
+    if (item) { l = l.replace(BULLET, '').replace(KOREAN_TAG, '').trim(); breakBefore = true; }
     // "중요: take medicine = 약을 먹다"
     if (/^[가-힣\s]{1,8}:\s*[A-Za-z][^가-힣]*[가-힣]/.test(l)) l = l.replace(/^[가-힣\s]{1,8}:\s*/, '');
     let speaker: string | undefined;
@@ -314,10 +339,10 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
     const note = /^\(.*[가-힣].*\)$/.test(l); // 괄호로 묶인 한글 설명은 대사가 아니라 메모
     const pair = note ? null : splitTranslation(l);
     if (pair) {
-      lines.push({ text: pair.en, kind: 'en', breakBefore: true, speaker }, { text: pair.ko, kind: 'ko', breakBefore: false });
+      lines.push({ text: pair.en, kind: 'en', breakBefore: true, speaker, item: true }, { text: pair.ko, kind: 'ko', breakBefore: false });
       hasOwnText = true;
     } else if (/[A-Za-z0-9가-힣]/.test(l)) {
-      lines.push({ text: note ? l.slice(1, -1).trim() : l, kind: note || isKorean(l) ? 'ko' : 'en', breakBefore, speaker });
+      lines.push({ text: note ? l.slice(1, -1).trim() : l, kind: note || isKorean(l) ? 'ko' : 'en', breakBefore, speaker, item });
       hasOwnText = true;
     }
   });
@@ -369,7 +394,7 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
   const upperBreaks = !spoken && openPairs.length >= 3 && midPhrase(prose) <= prose.length * 0.2
     && openPairs.filter(([, b]) => startsUpper(b.text)).length >= openPairs.length * 0.6;
   // 가사: 산문이라면 대문자로 시작할 자리(빈 줄·마침표 다음)가 소문자로 시작한다 → 모든 줄이 새 문장
-  const heads = lines.filter((l, i) => l.kind === 'en' && !listed.has(l) && hasEnglish(l.text) && (!i || l.breakBefore || lines[i - 1].kind !== 'en' || endsSentence(lines[i - 1].text)));
+  const heads = lines.filter((l, i) => l.kind === 'en' && !listed.has(l) && !l.item && hasEnglish(l.text) && (!i || l.breakBefore || lines[i - 1].kind !== 'en' || endsSentence(lines[i - 1].text)));
   const lyricHeads = editing ? 0 : src.filter(l => /verse|chorus|hook|bridge|outro|refrain/i.test(l) && LYRIC_HEAD.test(l.trim())).length;
   const verse = !spoken && english.length >= 4 && average <= 9 && (lyricHeads > 0 || (midPhrase(prose) <= prose.length * 0.2 && heads.filter(l => startsLower(l.text)).length >= Math.max(2, heads.length * 0.4)));
 
@@ -385,11 +410,13 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
     }
     // 접히면서 넘어온 숫자: "cost / £8.", "on March / 3 at noon.", "(02) / 555-0142"
     if (/^[$₩€£(]?\d/.test(next) && !listed.has(line) && (/\d[-,]$|\(\d+\)$|\+\d{1,3}$/.test(prev) || MONTH_END.test(prev) || /^[$₩€£]?\d[\d.,:]*%?[.!?](?:\s|$)/.test(next))) return true;
+    if (/^(?:[$₩€£]\d|\d{1,2}:\d{2}\b)/.test(next) && !listed.has(line) && wordsOf(prev).length >= 3 && !/\d$/.test(prev) && (/^\S+(?:\s+[a-z]|$)/.test(next))) return true; // costs / $1,250.50 in total
     if (verse) return false;
     if (!spoken && (CLOSING.test(prev) || CLOSING.test(next))) return false;
     if (upperBreaks && !splitSentences(prev)[1] && startsUpper(next)) return NEVER_LAST.test(last) || /[,;–—-]$/.test(prev);
     if (!spoken && !unpunctuated && !NEVER_LAST.test(last) && !/[,;:–—-]$/.test(prev) && (ALWAYS_STARTS.test(next) || (/^(?:me|us|him|them)$/i.test(last) && /^I\b/.test(next)))) return false;
     if (spoken || unpunctuated || startsLower(next) || NEVER_LAST.test(last) || /[,;–—-]$/.test(prev)) return true;
+    if (!separateLines && wordsOf(prev).length >= 4 && /\s[A-Z][a-z]+$/.test(prev) && /[a-z]/.test(prev.split(/\s+/)[1][0]) && /^[A-Z][a-z]+(?:[,.]|\s+[a-z])/.test(next)) return true; // 221 Maple / Street, Apt. 4
     if (splitSentences(prev).length > 1) return true; // 줄 가운데서 문장이 끝나고 새 문장이 시작됐다 = 접힌 글
     // 폭 때문에 접힌 줄이라면 다음 줄 첫 낱말이 앞줄에 들어갈 자리가 없었어야 한다
     return !separateLines && widest >= 28 && prev.length + 1 + next.split(/\s+/)[0].length > widest * 0.92;
@@ -445,10 +472,7 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
     if (oneLineOneSentence) { add({ text: l.text.replace(/\s+/g, ' '), speaker: l.speaker }); continue; }
     if (l.breakBefore || listed.has(l) || (paragraph.length && !continues(paragraph[paragraph.length - 1], l))) flush();
     if (!paragraph.length) paragraphSpeaker = l.speaker;
-    const tail = paragraph[paragraph.length - 1];
-    // "010- / 4821-7733", "$1, / 200,000"은 빈칸 없이 붙인다
-    if (tail && ((/\d-$/.test(tail) && /^\d/.test(l.text)) || (/\d,$/.test(tail) && /^\d{3}\b/.test(l.text)))) paragraph[paragraph.length - 1] = tail + l.text;
-    else paragraph.push(l.text);
+    paragraph.push(l.text);
   }
   flush();
 
@@ -502,7 +526,11 @@ export function splitRow(input: PreviewRow[], i: number, word: number): PreviewR
   if (!pieces) {
     const words = wordsOf(row.text);
     const { parts, breaks, ...rest } = row;
-    pieces = [{ ...rest, text: words.slice(0, word).join(' '), memo: undefined }, { ...rest, text: words.slice(word).join(' ') }];
+    const side = (ns: number[]) => (ns.length ? { breaks: ns } : {});
+    pieces = [
+      { ...rest, text: words.slice(0, word).join(' '), memo: undefined, ...side((breaks || []).filter(k => k < word)) },
+      { ...rest, text: words.slice(word).join(' '), ...side((breaks || []).filter(k => k > word).map(k => k - word)) },
+    ];
   }
   // 합칠 때 건너뛴 '뺀 줄'이 원래 자리(두 조각 사이)로 돌아가게 한다
   return [...rows.slice(0, i), ...pieces, ...rows.slice(i + 1)].sort((x, y) => x.from![0] - y.from![0]);
