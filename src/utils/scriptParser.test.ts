@@ -127,7 +127,7 @@ test('뺀 줄은 숨기지 않고, 읽을 내용은 빼지 않는다', () => {
   expect(shown('How old are you?\n22\nWhat year were you born?\n2004\nCool.')).toEqual(['How old are you?', '22', 'What year were you born?', '2004', 'Cool.']);
   expect(shown('Take this twice a day [after meals].\nWe land at [3 p.m.] today.\n[Honestly, it was fun.]')).toEqual(['Take this twice a day [after meals].', 'We land at [3 p.m.] today.', 'Honestly, it was fun.']);
   expect(shown('0:00\nWe packed the car at dawn.\n0:04\nMy brother forgot the map.\nTypical Kevin\n0:08\nSo we drove north anyway.\nShow less')).toEqual(['We packed the car at dawn.', 'My brother forgot the map.', 'Typical Kevin', 'So we drove north anyway.', '~Show less']);
-  expect(shown('We were tired.\nOn Christmas morning my granddaughter wrote:\nI miss you.\n- 3 -\nWe cried.')).toEqual(['We were tired.', 'On Christmas morning my granddaughter wrote: I miss you.', '~- 3 -', 'We cried.']);
+  expect(shown('We were tired.\nOn Christmas morning my granddaughter wrote:\nI miss you.\n- 3 -\nWe cried.')).toEqual(['We were tired.', 'On Christmas morning my granddaughter wrote:', 'I miss you.', '~- 3 -', 'We cried.']);
 });
 
 test('따로 쓴 줄은 앞뒤 문장과 합치지 않는다', () => {
@@ -195,4 +195,25 @@ test('합쳤다가 같은 자리에서 나누면 해석이 돌아온다', () => 
   const base = parseScript('A dog ran up.\n개가 달려왔어요.\n"Woof!"\n"멍!"').rows;
   const back = splitRow(mergeRows(base, 0, 1), 0, 4);
   expect(back.map(x => [x.text, x.memo])).toEqual([['A dog ran up.', '개가 달려왔어요.'], ['"Woof!"', '"멍!"']]);
+});
+
+test('숫자로 시작하는 해석과 확인란', () => {
+  const memo = (raw: string) => parseScript(raw).sentences.map(q => [q.text, q.memo]);
+  const two = [['The meeting is at two.', '2시에 회의예요']];
+  expect(memo('The meeting is at two.  2시에 회의예요')).toEqual(two);
+  expect(memo('The meeting is at two. 2시에 회의예요')).toEqual(two);
+  expect(memo('The meeting is at two. (2시에 회의예요)')).toEqual(two);
+  expect(memo('The meeting is at two - 2시에 회의예요')).toEqual([['The meeting is at two', '2시에 회의예요']]);
+  expect(memo("I'd like to book a table for four.  4명 자리 예약하고 싶어요")).toEqual([["I'd like to book a table for four.", '4명 자리 예약하고 싶어요']]);
+  expect(memo('Good night.\n잘 자요\n숙제: 3번 읽기\n엄마 확인 (   )')).toEqual([['Good night.', '잘 자요']]);
+});
+
+test('초대장 항목과 마침표가 드문 자막', () => {
+  expect(parseScript('Date: May 3\nTime: 2 p.m.\nPlace: Seoul').sentences.map(q => [q.speaker, q.text])).toEqual([[undefined, 'Date: May 3'], [undefined, 'Time: 2 p.m.'], [undefined, 'Place: Seoul']]);
+  const p = texts('0:00\nHello everyone.\n0:02\nso today i want to show you my morning\n0:05\nfirst i wake up at six and drink water\n0:09\nthen i go for a short walk outside\n0:13\nafter that i make breakfast for my kids\n0:17\nand we talk about the day');
+  expect(p).toEqual(['Hello everyone.', 'so today i want to show you my morning', 'first i wake up at six and drink water', 'then i go for a short walk outside', 'after that i make breakfast for my kids', 'and we talk about the day']);
+});
+
+test('대문자로 시작하는 공지 줄', () => {
+  expect(shown('가게 공지\nThank you for shopping with us\nShare this with your friends\nSubscribe to our monthly box and save ten percent\nRead the label before you wash it\nAll sales are final\nSign up at the counter today!')).toEqual(['~가게 공지', 'Thank you for shopping with us', 'Share this with your friends', 'Subscribe to our monthly box and save ten percent', 'Read the label before you wash it', 'All sales are final', 'Sign up at the counter today!']);
 });

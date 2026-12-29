@@ -35,7 +35,7 @@ const MONTH = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\.
 const FURNITURE = [
   /^(?:show )?transcript$/i, /^(?:\.{3}|…)?\s*(?:show )?(?:less|more)$/i, /^search (?:in video|transcript)$/i, /^get outlook for \w+$/i, /^https?:\/\/\S+$/i,
   /^this (?:e-?mail|message)\b.*\b(?:confidential|privileged|intended)\b/i, /^(?:introduction|conclusion)$/i, /^(?:간략히|더보기)$/,
-  /^[※☞■][^A-Za-z]*[가-힣][^A-Za-z]*$/, // 숙제·안내 줄
+  /^[※☞■][^A-Za-z]*[가-힣][^A-Za-z]*$/, /^(?:숙제|과제|준비물|이름|날짜|(?:엄마|아빠|부모님|선생님)\s?확인)\s*[:：(]/, // 숙제·안내 줄
   /^(?:fwd?|fw|re):\s/i, /^(?:tel|phone|mobile|cell|fax)\b[.:]?\s*[+(\d][\d\s().+-]{5,}$/i, /^[+(]?\d[\d\s().-]{7,}$/, /^\S+@\S+\.\w+$/, /^스크립트(?: 표시)?$/,
   /^[-–—]\s*\d{1,4}\s*[-–—]$/, /^p(?:age)?\.?\s*\d{1,4}$/i, // 쪽 번호
   /^sent from my \w+/i, /^-+\s*(?:original|forwarded) message/i, 
@@ -50,7 +50,7 @@ const isFurniture = (l: string) => LYRIC_HEAD.test(l) || FURNITURE.some(re => re
 const PAGE_PREFIX = /^p\.\s?\d{1,4}\s+/i;
 const HANGUL = /[가-힣]/;
 const SPEAKER = /^([A-Z][A-Za-z.'’]*(?: [A-Z][A-Za-z.'’]*){0,2}|[A-Z]):\s+(?=\S)/;
-const NOT_SPEAKER = /^(?:notes?|warning|tips?|ps|example|remember|vocabulary|question|answer|summary|read more|image caption|image source)$/i;
+const NOT_SPEAKER = /^(?:notes?|warning|tips?|ps|example|remember|vocabulary|question|answer|summary|read more|image caption|image source|date|time|place|when|where|location|venue|address|phone|email|subject|dress code|price|cost|hours|menu)$/i;
 const QA = /^([QA])[.)]\s+(?=\S)/;
 const BULLET = /^\s*(?:(?:[-*•–—]|\d{1,3}[.)])\s+|[①-⑳❶-❿]\s*)/;
 const ABBREVIATIONS = new Set([
@@ -164,11 +164,11 @@ function splitTranslation(l: string): { en: string; ko: string } | null {
   // 단어장 "sore 아픈"
   const vocab = l.match(/^([A-Za-z][A-Za-z'’-]*(?: [A-Za-z'’-]+)?)\s+([가-힣][가-힣\s,~]*)$/);
   if (vocab && !/^(?:i|you|we|he|she|they)\b/i.test(vocab[1])) return { en: vocab[1], ko: vocab[2].trim() };
-  const after = l.match(/^([^가-힣]*[A-Za-z][^가-힣]*?)\s*((?:[([]\s*)?[가-힣].*)$/);
+  const after = l.match(/^([^가-힣]*[A-Za-z][^가-힣]*?)\s*((?:[([]\s*)?(?:\d[\d.,:~-]*)?[가-힣].*)$/); // "at two. 2시에 회의"의 2는 해석 쪽
   if (after && count(after[2], HANGUL_G) > count(after[2], /[A-Za-z]/g) * 2) {
     const en = after[1].replace(/\s*[-–—:=/|·]\s*$/, '').trim();
     // "I love 김치." 처럼 문장 속 한글 낱말이 아니라, 문장이 끝났거나 구분 기호·간격이 있을 때만
-    const separated = /[.!?…"”)]$/.test(en) || en !== after[1].trim() || /^[([]/.test(after[2]) || /\s{2,}|\t/.test(l.slice(en.length, l.search(HANGUL)));
+    const separated = /[.!?…"”)]$/.test(en) || en !== after[1].trim() || /^[([]/.test(after[2]) || /\s{2,}|\t/.test(l.slice(en.length, l.length - after[2].length));
     if (separated || wordsOf(clean(after[2])).length >= 2) return { en, ko: clean(after[2]) };
   }
   const before = l.match(/^([^A-Za-z]*[가-힣][^A-Za-z]*?)(?:\s*[-–—:=/|(\t]\s*|\s{2,})([A-Za-z][^가-힣]*)$/);
@@ -307,6 +307,7 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
       || (!spoken && english.filter(l => NEVER_LAST.test(l.text.split(/\s+/).pop() || '')).length <= english.length * 0.2));
   const looksLikeVerse = !spoken && blankBreaks >= 1 && english.length >= 4 && average <= 9;
   const oneLineOneSentence = mode === 'line' || (unpunctuated && (linesLookWhole || looksLikeVerse));
+  const separateLines = english.length >= 4 && english.filter(l => /^["'“‘(]?[A-Z0-9]/.test(l.text)).length >= english.length * 0.9; // 접힌 산문이라면 소문자로 시작하는 줄이 섞인다
   const widest = Math.max(0, ...english.map(l => l.text.length));
 
   /** 앞줄과 이어진 글인지. 폭에 맞춰 접힌 줄만 잇고, 따로 쓴 줄(제목·사진 설명·낱말)은 나눈다 */
@@ -319,7 +320,8 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
       return abbreviation && (startsLower(next) || !MAY_END_SENTENCE.has(word));
     }
     if (spoken || unpunctuated || startsLower(next) || NEVER_LAST.test(last) || /[,;–—-]$/.test(prev)) return true;
-    return widest >= 28 && prev.length >= widest * 0.75;
+    // 폭 때문에 접힌 줄이라면 다음 줄 첫 낱말이 앞줄에 들어갈 자리가 없었어야 한다
+    return !separateLines && widest >= 28 && prev.length + 1 + next.split(/\s+/)[0].length > widest * 0.92;
   };
 
   const rows: PreviewRow[] = [];
@@ -330,7 +332,19 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
   let blockStart = 0; // 직전 해석 이후 시작된 영어 문장 위치
   const flush = () => {
     if (!paragraph.length) return;
-    const parts = unpunctuated ? segmentWords(paragraph) : splitSentences(paragraph.join(' '));
+    let parts = unpunctuated ? segmentWords(paragraph) : splitSentences(paragraph.join(' '));
+    if (spoken && !unpunctuated && parts.some(p => wordsOf(p).length > 25)) {
+      // 마침표가 드문 자막: 지나치게 긴 문장만 자막 줄을 기준으로 더 나눈다
+      const ends = new Set<number>();
+      paragraph.reduce((n, l) => { const e = n + wordsOf(l).length; ends.add(e); return e; }, 0);
+      let at = 0;
+      parts = parts.flatMap(p => {
+        const words = wordsOf(p);
+        const pieces: string[][] = [[]];
+        words.forEach(w => { pieces[pieces.length - 1].push(w); at++; if (ends.has(at)) pieces.push([]); });
+        return words.length > 25 ? segmentWords(pieces.filter(x => x.length).map(x => x.join(' '))) : [p];
+      });
+    }
     parts.forEach(p => add({ text: p, speaker: paragraphSpeaker }));
     paragraph = [];
   };

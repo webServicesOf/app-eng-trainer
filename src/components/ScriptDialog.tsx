@@ -128,7 +128,8 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
     return () => { cancelled = true; };
   }, [open, article, source]);
 
-  useEffect(() => { setSelected(-1); setSplitting(false); }, [text, mode]);
+  useEffect(() => { setSelected(-1); setSplitting(false); setOnlyOff(false); }, [text, mode]);
+  useEffect(() => { if (!offCount) setOnlyOff(false); }, [offCount]); // 뺀 줄이 없어지면 모아 보기도 끝낸다
   useEffect(() => {
     if (!open) return;
     if (text !== original || title !== originalTitle || edited) localStorage.setItem(draftKey(article), JSON.stringify({ text, title, mode, source, rows: edited ? rows : undefined }));
