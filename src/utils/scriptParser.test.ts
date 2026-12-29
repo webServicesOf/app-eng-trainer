@@ -625,3 +625,21 @@ test('짝이 맞는 해석 뒤에 하나 남은 한글 줄과 "이름 | 직함"�
   // 두 줄로 접힌 해석과 낱말 목록은 그대로 둔다
   ['Free bread\n무료 빵\nBook your seat now\n좌석 예약은\n지금 바로', 'Apple\n사과\nPear\n배\nGrape\n포도'].forEach(t => expect(parseScript(t).rows.some(r => r.off)).toBe(false));
 });
+
+test('"이름 | 직함"은 해석이 있든 없든 서명이고, 제목이나 낱말표는 남긴다', () => {
+  const off = (t: string) => parseScript(t).rows.filter(r => r.off).map(r => r.text);
+  expect(off('Please check the schedule.\n일정을 확인하세요.\n김지수 | 원장')).toEqual(['김지수 | 원장']);
+  expect(off('Please check the schedule.\nBest,\n김지수 | 원장')).toEqual(['김지수 | 원장']);
+  expect(off('Fireworks close the night.\n마지막은 불꽃놀이입니다.\n이서연 | 지역부 기자')).toEqual(['이서연 | 지역부 기자']);
+  expect(off('Thank you for your time.\nPark Minsu | Swim Coach')).toEqual(['Park Minsu | Swim Coach']);
+  expect(off('Hello there.\n안녕하세요.\nNext Steps | Sales Team')).toEqual([]);
+  expect(off('Words\napple | 사과\nMs. Kim | teacher\nMonday | Speaking')).toEqual([]);
+});
+
+test('마침표 없는 자막에서 굳은 표현과 구동사 가운데를 끊지 않는다', () => {
+  const cues = (ls: string[]) => shown(ls.map((l, i) => `0:${String(i * 3).padStart(2, '0')}\n${l}`).join('\n')).join(' / ');
+  const a = cues(['for teenagers in my opinion it does more harm than', 'good because a lot of students spend hours scrolling through', "other people's photos and compare them with their own lives", 'of course there are some benefits like', 'useful study tips however i think the time is lost']);
+  ['spend hours', 'lives / of course there', 'tips / however i think'].forEach(t => expect(a).toContain(t));
+  const b = cues(['our new delivery service starts next week and', 'you can order by phone or on our website any', 'time before noon we will bring it to your', 'door by five and if you are not home just', 'leave us a note about where to put it']);
+  expect(b).toContain('if you are not home just leave us a note');
+});
