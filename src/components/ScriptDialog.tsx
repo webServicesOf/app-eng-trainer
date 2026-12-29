@@ -278,6 +278,7 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
               </Box>
               <Typography variant="caption" color="text.secondary" component="p" sx={{ mb: 0.5 }}>
                 문장을 누르면 나누거나 합칠 수 있습니다.{offCount > 0 && ' 줄 그은 글은 학습에서 빠집니다. 저장하기 전에 ‘넣기’로 되살릴 수 있습니다.'}
+                {mode === 'auto' && !untouched && parsed.joinedLines > 0 && ` 줄바꿈 ${parsed.joinedLines}곳은 이어진 문장으로 보고 합쳤습니다. 가사나 목록이면 ‘한 줄에 한 문장’을 누르세요.`}
                 {lost > 0 && ' 글을 바꾼 자리의 문장은 새로 나눴습니다.'}
               </Typography>
               <Box component="ul" ref={listRef} sx={{ m: 0, p: 1, listStyle: 'none', maxHeight: { xs: 280, sm: 'max(200px, 34dvh)' }, overflowY: 'auto', border: 1, borderColor: 'divider', borderRadius: 1 }}>

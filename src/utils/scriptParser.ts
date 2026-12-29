@@ -15,6 +15,7 @@ export interface ParsedScript {
   timestampsRemoved: boolean;
   translations: number; // 해석으로 붙인 문장 수
   noiseRemoved: boolean; // [Music] 같은 효과음 표시를 지웠다
+  joinedLines: number; // 짧은 줄이 많은 글에서 이어 붙인 줄바꿈 수 — 가사·목록일 수 있어 화면에서 알린다
   noPunctuation: boolean; // 마침표가 없어 말 덩어리로 나눴다 — 화면에서 안내
 }
 
@@ -171,11 +172,11 @@ function splitTranslation(l: string): { en: string; ko: string } | null {
     const [ko, en] = HANGUL.test(arrow[0]) ? arrow : [arrow[1], arrow[0]];
     if (isKorean(ko) && /[A-Za-z]{2}/.test(en)) return { en, ko: clean(ko) };
   }
-  const after = l.match(/^([^가-힣]*[A-Za-z][^가-힣]*?)\s*((?:[([]\s*)?(?:[$₩€£]?\d[\d.,:~-]*(?:%\s*)?)?[가-힣].*)$/); // "at two. 2시에 회의"의 2는 해석 쪽
+  const after = l.match(/^([^가-힣]*[A-Za-z][^가-힣]*?)\s*((?:[([]\s*)?(?:[~～]\s*)?(?:[$₩€£]?\d[\d.,:~-]*(?:%\s*)?)?[가-힣].*)$/); // "at two. 2시에 회의"의 2는 해석 쪽
   if (after && count(after[2], HANGUL_G) > count(after[2], /[A-Za-z]/g) * 2) {
     const en = after[1].replace(/\s*[-–—:=/|·]\s*$/, '').trim();
     // "I love 김치." 처럼 문장 속 한글 낱말이 아니라, 문장이 끝났거나 구분 기호·간격이 있을 때만
-    const separated = /[.!?…"”)]$/.test(en) || en !== after[1].trim() || /^[([]/.test(after[2]) || /\s{2,}|\t/.test(l.slice(en.length, l.length - after[2].length));
+    const separated = /[.!?…"”)]$/.test(en) || en !== after[1].trim() || /^[([~～]/.test(after[2]) || /\s{2,}|\t/.test(l.slice(en.length, l.length - after[2].length));
     if (separated || wordsOf(clean(after[2])).length >= 2) return { en, ko: clean(after[2]) };
   }
   const before = l.match(/^([^A-Za-z]*[가-힣][^A-Za-z]*?)(?:\s*[-–—:=/|(\t]\s*|\s{2,})([A-Za-z][^가-힣]*)$/);
@@ -318,15 +319,7 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
   const separateLines = english.length >= 4 && english.filter(l => /^["'“‘(]?[A-Z0-9]/.test(l.text)).length >= english.length * 0.9; // 접힌 산문이라면 소문자로 시작하는 줄이 섞인다
   const widest = Math.max(0, ...english.map(l => l.text.length));
   // 줄바꿈이 일부러 한 것인지 폭 때문에 접힌 것인지는 줄마다 따진다
-  const openPairs = lines.slice(1).map((l, i) => [lines[i], l]).filter(([a, b]) => a.kind === 'en' && b.kind === 'en' && !b.breakBefore && !endsSentence(a.text));
-  const startsUpper = (t: string) => /^["'“‘(]?[A-Z0-9]/.test(t);
   const midPhrase = (ls: Line[]) => ls.filter(l => NEVER_LAST.test(l.text.split(/\s+/).pop() || '')).length;
-  // 문자 메시지·일정: 마침표 없이 끝난 줄 다음이 대부분 대문자로 시작한다 → 대문자로 시작하는 줄만 새 문장
-  const upperBreaks = !spoken && openPairs.length >= 3 && midPhrase(english) <= english.length * 0.2
-    && openPairs.filter(([, b]) => startsUpper(b.text)).length >= openPairs.length * 0.6;
-  // 가사: 산문이라면 대문자로 시작할 자리(빈 줄·마침표 다음)가 소문자로 시작한다 → 모든 줄이 새 문장
-  const heads = lines.filter((l, i) => l.kind === 'en' && hasEnglish(l.text) && (!i || l.breakBefore || lines[i - 1].kind !== 'en' || endsSentence(lines[i - 1].text)));
-  const verse = !spoken && english.length >= 4 && average <= 9 && heads.filter(l => startsLower(l.text)).length >= Math.max(2, heads.length * 0.4);
   // 빈 줄로 둘러싸인 목록·메뉴: 짧은 줄이 셋 이상이고 마침표가 하나도 없다
   const listed = new Set<Line>();
   if (!spoken) {
@@ -346,6 +339,16 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
       if (j - i > 2) for (let k = i + 1; k <= j; k++) if (lines[k]) lines[k].breakBefore = true;
     });
   }
+  const openPairs = lines.slice(1).map((l, i) => [lines[i], l]).filter(([a, b]) => a.kind === 'en' && b.kind === 'en' && !b.breakBefore && !endsSentence(a.text) && !listed.has(b));
+  const prose = english.filter(l => !listed.has(l)); // 목록 줄은 문단을 판단하는 근거로 쓰지 않는다
+  const startsUpper = (t: string) => /^["'“‘(]?[A-Z0-9]/.test(t);
+  // 문자 메시지·일정: 마침표 없이 끝난 줄 다음이 대부분 대문자로 시작한다 → 대문자로 시작하는 줄만 새 문장
+  const upperBreaks = !spoken && openPairs.length >= 3 && midPhrase(prose) <= prose.length * 0.2
+    && openPairs.filter(([, b]) => startsUpper(b.text)).length >= openPairs.length * 0.6;
+  // 가사: 산문이라면 대문자로 시작할 자리(빈 줄·마침표 다음)가 소문자로 시작한다 → 모든 줄이 새 문장
+  const heads = lines.filter((l, i) => l.kind === 'en' && hasEnglish(l.text) && (!i || l.breakBefore || lines[i - 1].kind !== 'en' || endsSentence(lines[i - 1].text)));
+  const lyricHeads = editing ? 0 : src.filter(l => /verse|chorus|hook|bridge|outro|refrain/i.test(l) && LYRIC_HEAD.test(l.trim())).length;
+  const verse = !spoken && english.length >= 4 && average <= 9 && (lyricHeads > 0 || heads.filter(l => startsLower(l.text)).length >= Math.max(2, heads.length * 0.4));
 
   /** 앞줄과 이어진 글인지. 폭에 맞춰 접힌 줄만 잇고, 따로 쓴 줄(제목·사진 설명·낱말)은 나눈다 */
   const continues = (prev: string, next: string) => {
@@ -356,7 +359,7 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
       const abbreviation = /\.$/.test(prev) && (ABBREVIATIONS.has(word) || INITIALISM.test(word));
       return abbreviation && (startsLower(next) || !MAY_END_SENTENCE.has(word));
     }
-    if (verse) return NEVER_LAST.test(last);
+    if (verse) return false;
     if (upperBreaks && startsUpper(next)) return NEVER_LAST.test(last) || /[,;–—-]$/.test(prev);
     if (spoken || unpunctuated || startsLower(next) || NEVER_LAST.test(last) || /[,;–—-]$/.test(prev)) return true;
     // 폭 때문에 접힌 줄이라면 다음 줄 첫 낱말이 앞줄에 들어갈 자리가 없었어야 한다
@@ -368,6 +371,7 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
   const add = (row: PreviewRow) => { rows.push(row); drafts.push(row); };
   let paragraph: string[] = [];
   let paragraphSpeaker: string | undefined;
+  let joined = 0;
   let blockStart = 0; // 직전 해석 이후 시작된 영어 문장 위치
   const flush = () => {
     if (!paragraph.length) return;
@@ -406,6 +410,7 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
     }
     if (oneLineOneSentence) { add({ text: l.text.replace(/\s+/g, ' '), speaker: l.speaker }); continue; }
     if (l.breakBefore || listed.has(l) || (paragraph.length && !continues(paragraph[paragraph.length - 1], l.text))) flush();
+    if (paragraph.length && !endsSentence(paragraph[paragraph.length - 1])) joined++;
     if (!paragraph.length) paragraphSpeaker = l.speaker;
     paragraph.push(l.text);
   }
@@ -417,6 +422,7 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
     timestampsRemoved: spoken,
     translations: drafts.filter(d => d.memo).length,
     noiseRemoved,
+    joinedLines: !spoken && !editing && average <= 9 ? joined : 0,
     noPunctuation: unpunctuated && !oneLineOneSentence && drafts.length > 1,
   };
 }

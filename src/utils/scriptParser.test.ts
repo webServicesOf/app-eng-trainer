@@ -264,3 +264,12 @@ test('해석 앞 화살표를 남기지 않는다', () => {
   expect(parseScript('It takes 5 min. ▶ 5분 걸려요\nHalf off today.\n→ 50% 할인').sentences.map(q => [q.text, q.memo])).toEqual([['It takes 5 min.', '5분 걸려요'], ['Half off today.', '50% 할인']]);
   expect(texts('We went hiking Mt. Halla.')).toEqual(['We went hiking Mt. Halla.']);
 });
+
+test('가사 머리말이 있으면 줄마다 나누고, 이어 붙인 줄은 수를 알려 준다', () => {
+  expect(texts('Verse\nMama said, "Slow down."\ni never do\nrunning red lights, chasing you\nbut who\'s counting?\nnot me,\nnot tonight.\nOutro\nsee ya'))
+    .toEqual(['Mama said, "Slow down."', 'i never do', 'running red lights, chasing you', "but who's counting?", 'not me,', 'not tonight.', 'see ya']);
+  const order = parseScript('Just to confirm, your order will be ready on\nFriday afternoon. I will ask my brother\nMichael to drop it off at your office on\nMain Street around 3 p.m. if that works.\n\nYour order\n2 chocolate cakes\na dozen croissants\none sourdough loaf');
+  expect(order.sentences.map(q => q.text)).toEqual(['Just to confirm, your order will be ready on Friday afternoon.', 'I will ask my brother Michael to drop it off at your office on Main Street around 3 p.m. if that works.', 'Your order', '2 chocolate cakes', 'a dozen croissants', 'one sourdough loaf']);
+  expect(order.joinedLines).toBe(3);
+  expect(parseScript('across from  ~의 맞은편\nlook for ~을 찾다').sentences.map(q => [q.text, q.memo])).toEqual([['across from', '~의 맞은편'], ['look for', '~을 찾다']]);
+});
