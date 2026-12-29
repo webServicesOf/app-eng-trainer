@@ -1,4 +1,4 @@
-import { countJoins, parseScript, splitAtBreaks, mapSentences, splitSentences, suggestTitle, toEditableText, mergeRows, rebaseRows, splitRow, swapWord, timeKey } from './scriptParser';
+import { countJoins, parseScript, splitAtBreaks, mapSentences, splitSentences, suggestTitle, toEditableText, mergeRows, rebaseRows, splitRow, swapWord, timeKey, wordAs, toSentences } from './scriptParser';
 
 const texts = (raw: string, mode?: 'auto' | 'line') => parseScript(raw, mode).sentences.map(s => s.text);
 
@@ -232,7 +232,7 @@ test('일부러 줄을 바꾼 가사와 문자 메시지', () => {
   expect(texts('hey hey we\'re not done yet\n(not done yet)\n\nthe city\'s loud but i\'m louder\nooh-ooh, ooh-ooh\n1, 2, 3, go!\ni said "stay" you said "maybe"\nfade out'))
     .toEqual(["hey hey we're not done yet", '(not done yet)', "the city's loud but i'm louder", 'ooh-ooh, ooh-ooh', '1, 2, 3, go!', 'i said "stay" you said "maybe"', 'fade out']);
   expect(texts("Hi! Thanks for your message.\nWe open at 9:00 and close at 6:30 on weekdays\nSunday hours: 10:00 - 4:00\nNote: we are closed on public holidays.\n2 for $5 this week only!!\nyour cake will be ready by 3 pm tomorrow 🎂\nCall us at 010-1234-5678 if anything changes\nBest,\nMin's Bakery"))
-    .toEqual(['Hi!', 'Thanks for your message.', 'We open at 9:00 and close at 6:30 on weekdays', 'Sunday hours: 10:00 - 4:00', 'Note: we are closed on public holidays.', '2 for $5 this week only!!', 'your cake will be ready by 3 pm tomorrow 🎂', 'Call us at 010-1234-5678 if anything changes', 'Best,', "Min's Bakery"]);
+    .toEqual(['Hi!', 'Thanks for your message.', 'We open at 9:00 and close at 6:30 on weekdays', 'Sunday hours: 10:00 - 4:00', 'Note: we are closed on public holidays.', '2 for $5 this week only!!', 'your cake will be ready by 3 pm tomorrow 🎂', 'Call us at 010-1234-5678 if anything changes', 'Best,']);
   // 폭에 맞춰 접힌 글은 그대로 잇는다
   expect(texts('The big brown\ndog ran up the\nhill and sat down.\nLily saw the\nred ball by\nthe old tree.')).toEqual(['The big brown dog ran up the hill and sat down.', 'Lily saw the red ball by the old tree.']);
   expect(texts('The new ferry line that opened\nlast week carried more people\nthan the city had expected, and\nmany riders said they waited an\nhour. City staff promised extra\nboats before summer.')).toHaveLength(2);
@@ -467,5 +467,22 @@ test('하이픈에서 잘린 문장을 합치고, 낱말을 띄어 쓰게 바꿔
   const merged = mergeRows([{ text: 'about your week-' }, { text: 'end was fun and good', breaks: [2] }], 0, 1);
   expect(merged[0]).toMatchObject({ text: 'about your weekend was fun and good', breaks: [4] });
   expect(splitAtBreaks(merged, 0).map(r => r.text)).toEqual(['about your weekend was', 'fun and good']);
-  expect(swapWord([{ text: 'the meetingnobody noticed it', breaks: [2] }], 'meetingnobody', 'meeting- nobody')[0]).toMatchObject({ text: 'the meeting- nobody noticed it', breaks: [3] });
+  expect(swapWord([{ text: 'the meetingnobody noticed it', breaks: [2] }], 'meetingnobody', wordAs({ head: 'meeting-', hyphen: 'meeting-nobody', solid: 'meetingnobody', kept: false }, 'apart'))[0]).toMatchObject({ breaks: [3] });
+  const roll = { head: 'roll-', hyphen: 'roll-back', solid: 'rollback', kept: false };
+  const apart = swapWord([{ text: 'the rollback plan can roll back' }], 'rollback', wordAs(roll, 'apart'));
+  expect(toSentences(apart)[0].text).toBe('the roll back plan can roll back');
+  expect(swapWord(apart, wordAs(roll, 'apart'), 'rollback')[0].text).toBe('the rollback plan can roll back');
+});
+
+test('일정 속 시각과 문장 속 시각, 시간 범위, 메일 서명', () => {
+  const strip = (t: string) => parseScript(t, 'auto', { times: 'strip' }).rows.map(r => r.text);
+  expect(strip('Friday rehearsal schedule\n18:00 load in\n18:30 sound check\n19:00 doors open')).toEqual(['Friday rehearsal schedule', 'load in', 'sound check', 'doors open']);
+  expect(shown('Doors open at\n6:30\nDinner is served at\n7:00\nPlease come early.')).toEqual(['Doors open at 6:30', 'Dinner is served at 7:00', 'Please come early.']);
+  expect(shown('We eat from 10:00 to\n11:30 in the yard. Then we rest until\n12:30 at home.')).toEqual(['We eat from 10:00 to 11:30 in the yard.', 'Then we rest until 12:30 at home.']);
+  expect(shown('The lunch rush runs from 11:30\n- 1:30 this week.')).toEqual(['The lunch rush runs from 11:30 - 1:30 this week.']);
+  expect(shown('0:00 - 0:03 Hello there\n0:03 - 0:06 my friend')).toEqual(['Hello there my friend']);
+  expect(shown("1 p.m. We go home at\n2 o'clock.")).toEqual(["1 p.m. We go home at 2 o'clock."]);
+  expect(shown('My sis-\nter-in-law has an up-\nto-date list.')).toEqual(['My sister-in-law has an up-to-date list.']);
+  const mail = parseScript('Please call me soon. I will wait.\n\nBest regards,\nThomas Reed\nRetired Engineer').rows;
+  expect(mail.filter(r => r.off).map(r => r.text)).toEqual(['Thomas Reed', 'Retired Engineer']);
 });

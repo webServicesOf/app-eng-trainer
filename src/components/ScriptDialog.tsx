@@ -28,8 +28,9 @@ interface Props {
 
 // 뒤로가기·새로고침으로 창이 닫혀도 쓰던 글을 잃지 않게 이 기기에 둔다
 interface TimeChoice { pick: 'keep' | 'strip'; key: string } // key = 어느 글에서 고른 것인지
-const NEXT_FORM: Record<WordForm, WordForm> = { solid: 'hyphen', hyphen: 'apart', apart: 'solid' };
 const defaultForm = (w: HyphenWord): WordForm => (w.kept ? 'hyphen' : 'solid');
+/** 기본 모양 → 붙임·하이픈 중 나머지 → 띄어 쓰기 → 기본 모양 */
+const nextForm = (w: HyphenWord, form: WordForm): WordForm => (form === 'apart' ? defaultForm(w) : form !== defaultForm(w) ? 'apart' : w.kept ? 'solid' : 'hyphen');
 interface Draft { text: string; title: string; mode: SplitMode; source: string; rows?: PreviewRow[]; flips?: Record<string, WordForm>; times?: TimeChoice }
 const draftKey = (a?: Article | null) => `scriptDraft:${a?.id || 'new'}`;
 const readDraft = (a?: Article | null): Draft | null => { try { return JSON.parse(localStorage.getItem(draftKey(a)) || 'null'); } catch { return null; } };
@@ -126,10 +127,10 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
   const setRows = (next: PreviewRow[]) => { setEdits(prev => ({ ...prev, [mode]: { base, rows: next } })); setSplitting(false); };
   const formOf = (w: HyphenWord) => flips[w.hyphen] || defaultForm(w);
   const flipWord = (w: HyphenWord) => {
-    const [from, to] = [wordAs(w, formOf(w)), wordAs(w, NEXT_FORM[formOf(w)])];
+    const [from, to] = [wordAs(w, formOf(w)), wordAs(w, nextForm(w, formOf(w)))];
     // 손으로 나누고 합친 것도 그대로 이어지게 함께 바꾼다
     setEdits(prev => Object.fromEntries(Object.entries(prev).map(([k, e]) => [k, e && { base: swapWord(e.base, from, to), rows: swapWord(e.rows, from, to) }])));
-    setFlips(prev => ({ ...prev, [w.hyphen]: NEXT_FORM[formOf(w)] }));
+    setFlips(prev => ({ ...prev, [w.hyphen]: nextForm(w, formOf(w)) }));
   };
   const toggleRow = (i: number) => setRows(rows.map((r, k) => (k === i ? { ...r, off: !r.off } : r)));
   const previousOn = (i: number) => { let k = i - 1; while (k >= 0 && rows[k].off) k--; return k; };
@@ -327,14 +328,14 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
                 <Box role="group" aria-label="줄 끝에서 이은 낱말" sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 0.5, mb: 0.5 }}>
                   <Typography variant="caption" color="text.secondary">줄 끝에서 이은 낱말 (누르면 붙이기·하이픈·띄어 쓰기로 바뀝니다)</Typography>
                   {(allWords ? parsed.hyphenated : parsed.hyphenated.slice(0, 4)).map((w, k) => (
-                    <Button key={w.hyphen} size="small" variant="outlined" color={formOf(w) === defaultForm(w) ? 'inherit' : 'primary'} autoFocus={allWords && k === 4} onClick={() => flipWord(w)} sx={{ textTransform: 'none', py: 0, minWidth: 0, minHeight: 32 }} aria-label={`${wordAs(w, formOf(w))}, 누르면 ${wordAs(w, NEXT_FORM[formOf(w)])}${formOf(w) === defaultForm(w) ? '' : ', 바꾼 낱말'}`}>
+                    <Button key={w.hyphen} size="small" variant="outlined" color={formOf(w) === defaultForm(w) ? 'inherit' : 'primary'} autoFocus={allWords && k === 4} onClick={() => flipWord(w)} sx={{ textTransform: 'none', py: 0, minWidth: 0, minHeight: 32 }} aria-label={`${wordAs(w, formOf(w))}, 누르면 ${wordAs(w, nextForm(w, formOf(w)))}${formOf(w) === defaultForm(w) ? '' : ', 바꾼 낱말'}`}>
                       {wordAs(w, formOf(w))}{formOf(w) !== defaultForm(w) && ' (바꿈)'}
                     </Button>
                   ))}
                   {!allWords && parsed.hyphenated.length > 4 && <Button size="small" onClick={() => setAllWords(true)}>외 {parsed.hyphenated.length - 4}개 보기</Button>}
                 </Box>
               )}
-              <Box component="ul" ref={listRef} sx={{ m: 0, p: 1, listStyle: 'none', maxHeight: { xs: 280, sm: 'max(200px, 34dvh)' }, overflowY: 'auto', border: 1, borderColor: 'divider', borderRadius: 1 }}>
+              <Box component="ul" ref={listRef} sx={{ m: 0, p: 1, listStyle: 'none', maxHeight: { xs: 280, sm: 'max(260px, 40dvh)' }, overflowY: 'auto', border: 1, borderColor: 'divider', borderRadius: 1 }}>
                 {rows.map((r, i) => {
                   if (onlyOff && offCount > 0 && !r.off) return null;
                   const open = selected === i && !r.off;
