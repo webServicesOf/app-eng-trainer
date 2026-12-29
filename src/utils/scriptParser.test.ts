@@ -541,3 +541,22 @@ test('끝이 낱말인 범위와 한국 주소가 든 서명', () => {
   expect(off('It is done.\nBest regards,\nJiwon Park\nSenior Manager\n5F, 12 Teheran-ro, Gangnam-gu\nSeoul 06236, Korea')).toEqual(['Senior Manager', '5F, 12 Teheran-ro, Gangnam-gu', 'Seoul 06236, Korea']);
   expect(off('It is done.\nLots of love,\nHelen Park\nHead Librarian\n200 Main St.\nGreenfield, MA 01301')).toEqual(['Head Librarian', '200 Main St.', 'Greenfield, MA 01301']);
 });
+
+test('목록 기호로 보고 지운 줄표는 앞 문장과 합치면 돌아온다', () => {
+  const { rows } = parseScript('The shop sells rice\n- soup daily\nand more. Bye.\n- tea');
+  expect(rows.map(r => r.text)).toEqual(['The shop sells rice', 'soup daily and more.', 'Bye.', 'tea']);
+  const merged = mergeRows(rows, 0, 1);
+  expect(merged[0].text).toBe('The shop sells rice - soup daily and more.');
+  expect(splitRow(merged, 0, 4).map(r => r.text)).toEqual(rows.map(r => r.text));
+  expect(toSentences(merged)[0]).not.toHaveProperty('dash');
+});
+
+test('from으로 시작한 범위, 한글 주소가 든 서명, 자막 속 숫자와 목적어', () => {
+  expect(shown('The garden is open from spring\n- early autumn, Tuesday\n- Sunday, from sunrise\n- dusk. Come any day.')).toEqual(['The garden is open from spring - early autumn, Tuesday - Sunday, from sunrise - dusk.', 'Come any day.']);
+  expect(shown('We open 10 a.m.\n- sunset.')).toEqual(['We open 10 a.m. - sunset.']);
+  const mail = parseScript('It is done.\nBest regards,\nPark Minsu\nManager\n서울특별시 중구 세종대로 110, 3층').rows;
+  expect(mail.filter(r => r.off).map(r => r.text)).toEqual(['Manager', '서울특별시 중구 세종대로 110, 3층']);
+  const cues = ['then we move on to the chicken just season', 'it with salt and pepper and put it in the', 'oven for twenty to twenty', 'five minutes once everything is done'];
+  const rows = shown(cues.map((l, i) => `0:0${i * 3}\n${l}`).join('\n'));
+  ['season it with', 'twenty five minutes'].forEach(p => expect(rows.some(r => r.includes(p))).toBe(true));
+});
