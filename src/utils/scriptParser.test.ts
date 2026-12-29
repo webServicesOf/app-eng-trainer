@@ -614,3 +614,14 @@ test('해석이 달린 글 끝의 서명은 마지막 해석에 이어 붙이지
   expect(rowsOf('My grandma cooks well.\n할머니는 요리를 잘하세요.\nI love her soup.\n\n서연이 엄마')).toEqual([['My grandma cooks well.', '할머니는 요리를 잘하세요.'], ['I love her soup.', undefined]]);
   expect(rowsOf('This is my mom.\n우리 엄마.\nThis is Seoul Station.\n서울역')).toEqual([['This is my mom.', '우리 엄마.'], ['This is Seoul Station.', '서울역']]);
 });
+
+test('짝이 맞는 해석 뒤에 하나 남은 한글 줄과 "이름 | 직함"은 서명이다', () => {
+  const rowsOf = (t: string) => parseScript(t).rows.filter(r => !r.off).map(r => [r.text, r.memo]);
+  const menu = [['Fresh bread every morning', '매일 아침 갓 구운 빵'], ['Free coffee for students', '학생 무료 커피']];
+  expect(rowsOf(menu.map(p => p.join('\n')).join('\n') + '\n\n행복베이커리 사장 김민수')).toEqual(menu);
+  expect(rowsOf(menu.map(p => p.join('\n')).join('\n') + '\n행복베이커리')).toEqual(menu);
+  expect(rowsOf('My teacher is kind.\n우리 선생님은 친절해요.\nI like her.\n\n하늘초 3반 이서준')).toEqual([['My teacher is kind.', '우리 선생님은 친절해요.'], ['I like her.', undefined]]);
+  expect(rowsOf('Hello there.\n안녕하세요.\nSee you.\n또 봐요.\nJiwon Park | Senior Manager')).toEqual([['Hello there.', '안녕하세요.'], ['See you.', '또 봐요.']]);
+  // 두 줄로 접힌 해석과 낱말 목록은 그대로 둔다
+  ['Free bread\n무료 빵\nBook your seat now\n좌석 예약은\n지금 바로', 'Apple\n사과\nPear\n배\nGrape\n포도'].forEach(t => expect(parseScript(t).rows.some(r => r.off)).toBe(false));
+});

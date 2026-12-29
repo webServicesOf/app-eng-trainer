@@ -145,13 +145,13 @@ const LINE_START = /^(?:let|let's|thanks|thank|hi|hello|please|first|second|next
 const BARE_VERB = /^(?:watch|mix|stir|pour|bake|bring|listen|learn|practice|open|close|pay|save|move|play|put|make|get|give|take|bring|use|keep|call|try|go|come|do|say|see|look|start|stop|turn|leave|send|write|read|ask|tell|check|add|wait|run|let|have|need|want|feel|help|work|eat|drink|sleep|buy)$/i;
 const STREET = /^(?:Street|St|Road|Rd|Avenue|Ave|Lane|Drive|Boulevard|Blvd|Hill|Square|Park|Station|Airport|Hospital|University)\b(?!\s+(?:is|was|has)\b)/;
 const PLACE_HEAD = /\s(?:New|North|South|West|East|San|Santa|Los|Las|Saint|Mount|Lake|Fort)$/;
-const NEEDS_OBJECT = /^(?:answer|finish|finished|solve|join|enjoy|reach|freeze|heat|chop|wash|clean|remove|hold|follow|share|visit|check|season|recommend|handle|love|loves|pack|pick|cut|cook|choose|include|includes|explain|describe|say|rent|catch|save|read|add|cost|costs|started|tried|put|make|get|give|take|bring|use|need|show|tell|buy|send)$/i;
+const NEEDS_OBJECT = /^(?:hit|answer|finish|finished|solve|join|enjoy|reach|freeze|heat|chop|wash|clean|remove|hold|follow|share|visit|check|season|recommend|handle|love|loves|pack|pick|cut|cook|choose|include|includes|explain|describe|say|rent|catch|save|read|add|cost|costs|started|tried|put|make|get|give|take|bring|use|need|show|tell|buy|send)$/i;
 // 문장을 여는 말: "today | we are going to", "after six months | i could"
 const OPENER = /^(?:personally|honestly|frankly|luckily|unfortunately|surprisingly|today|tonight|yesterday|tomorrow|first|next|then|once|sometimes|maybe|honestly|basically|actually|usually|now|finally|later|instead|anyway|otherwise|well|okay|ok|alright|so)$/i;
 // 뒤에 말이 더 와야 하는 낱말
 const HALF_WAY = /^(?:sounds?|tastes?|smells?|get|gets|getting|see|sees|saw|stay|stays|be|being|become|became|whatever|whoever|wherever|just|really|usually|always|also|very|too|sometimes|never|still|not|don't|about|around|over|another|every|each|some|any|more|most|only|even|sure|like|both|other|own|new|big|small|little|quick|good|great|real|whole|same|different|short|long|few|two|three|four|five|six|seven|eight|nine|ten|looks?|feels?|seems?|starting|started|want|wants|wanted|need|needs|going|trying|before|after|until|once|unless|since|while|although|near|under|between|during|without|than|not|no|who|these|those|don’t|doesn't|didn't|can't|won't)$/i;
 // 뒤에 명사가 오는 형용사
-const ADJECTIVE = /^(?:first|single|double|second|third|only|best|worst|better|favorite|favourite|happy|sad|nice|bad|old|young|high|low|full|main|early|late|hot|cold|easy|hard|simple|important|special|online|american|english|korean|local|public|free|real|next|last|previous|entire|certain|several|many|much|few|hundred|thousand|million|\w{3,}(?:ful|ous|ible|able|ical|less))$/i;
+const ADJECTIVE = /^(?:north|south|east|west|first|single|double|second|third|only|best|worst|better|favorite|favourite|happy|sad|nice|bad|old|young|high|low|full|main|early|late|hot|cold|easy|hard|simple|important|special|online|american|english|korean|local|public|free|real|next|last|previous|entire|certain|several|many|much|few|hundred|thousand|million|\w{3,}(?:ful|ous|ible|able|ical|less))$/i;
 const NUMBER_WORD = /^(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|half|percent)$/i;
 const DETERMINER = /^(?:a|an|the|my|your|his|her|our|their|its|this|that|these|those|no|some|any|every|each)$/i;
 const PARTICLE = /^(?:out|up|down|off|back|away|home|time)$/i;
@@ -206,6 +206,13 @@ function segmentWords(lines: string[]): string[] {
     if (/^(?:knowing|showing|learning|asking|deciding|wondering|explaining)$/i.test(a) && /^(?:what|how|where|why|who|when|if)$/i.test(b)) cost += 5; // knowing | when
     if (/^(?:throw|throws|threw|throwing|put|give|gave|take|took|run|walk|go|went)$/i.test(a) && /^away$/i.test(b)) cost += 6; // throw | away
     if (atEnd && /^(?:will|can|could|would|should|must|might)$/i.test(b) && !SUBJECT_START.test(after)) cost += 4; // residents ↵ can ride
+    if (/^(?:if|when|once|unless)$/i.test(words[i - 3] || '') && SUBJECT_START.test(words[i - 2] || '') && !atEnd) cost += 5; // if you're shy | try this
+    if (/^(?:went|came|got|became|started|ended|turned|looked|felt|seemed|grew|fell)$/i.test(b) && !atEnd) cost += 5; // my grades | went up
+    if (/^(?:up|out|off|down|on|away|back)$/i.test(a) && ADJECTIVE.test(b) && /^(?:throw|throws|threw|throwing|set|pick|turn|put|clean|clear|give|take|bring|write|fill)$/i.test(words[i - 2] || '')) cost += 6; // throw away | old data
+    if (NUMBER_WORD.test(a) && /^[a-z]{3,}s$/.test(b)) cost += 4; // two | schools
+    if (/^(?:don't|doesn't|didn't|isn't|aren't|wasn't|weren't)$/i.test(b) && !SUBJECT_START.test(after) && !atEnd) cost += 3; // a thousand requests | don't hit
+    if (/^just$/i.test(a) && /^[a-z]+$/.test(b)) cost += 5; // just ↵ leave us
+    if (/['’](?:ll|ve|re|d)$/i.test(a)) cost += 5; // you'll | see
     if (/^(?:right|just|soon|shortly|long)$/i.test(a) && /^(?:after|before)$/i.test(b)) cost += 6; // right | after
     const phrase = words.slice(i, i + 4).join(' ');
     if (/^(?:on the other hand|for example|for instance|in my opinion|as a result|in addition|first of all|after that|in the end|at first)\b/i.test(phrase) && !NEVER_LAST.test(a)) cost -= 4; // in a classroom | on the other hand
@@ -626,22 +633,31 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
     // "보고 싶구나. / (빈 줄) / 할머니가": 끝난 해석 뒤에 빈 줄을 두고 온 짧은 한글 한 줄
     const afterKorean = blank > 0 && block.length === 1 && isShortKorean(block[0]) && wordsOf(block[0]).length <= 4 && isKorean(lines[blank - 1]) && /[.!?~]$/.test(lines[blank - 1]);
     // 해석이 모두 영어 바로 아랫줄에 있는 글에서, 빈 줄로 떨어진 "서연이 엄마"
-    const apart = blank > 0 && block.length === 1 && isClue(block[0]) && lines.slice(0, blank).some(l => isKorean(l)) && lines.slice(0, blank).every((l, i) => !isKorean(l) || (i > 0 && !!lines[i - 1]));
+    const apart = blank > 0 && block.length === 1 && (isClue(block[0]) || isLabel(block[0])) && lines.slice(0, blank).some(l => isKorean(l)) && lines.slice(0, blank).every((l, i) => !isKorean(l) || (i > 0 && !!lines[i - 1]));
     if (from < 0 && loneLabel) from = firstKorean;
-    if (from < 0 && afterKorean) from = blank + 1;
+    if (from < 0 && (afterKorean || apart)) from = blank + 1;
     // "Pick it up after three. / 3시 이후에 찾아가세요. / 행복베이커리": 영어 한 줄에 해석 한 줄씩인 글에서 해석이 끝난 다음 줄
     const lastAt = lines.reduce((at2, l, i) => (l ? i : at2), -1);
     const trailing = (from < 0 || from === lastAt) && lastAt >= 3 && isLabel(lines[lastAt]) && isKorean(lines[lastAt - 1]) && /[.!?~]$/.test(lines[lastAt - 1]) && !!lines[lastAt - 2] && !isKorean(lines[lastAt - 2])
       && lines.slice(0, lastAt).every((l, i) => !isKorean(l) || !isKorean(lines[i - 1] || ''));
     if (trailing) from = lastAt;
+    // 영어 한 줄에 해석 한 줄씩 짝이 맞는데 끝에 한글 줄이 하나 남으면, 해석에 마침표가 없어도 서명이다
+    const dense = lines.filter(Boolean);
+    const paired = dense.slice(0, -1);
+    const firstPair = paired.findIndex(l => isKorean(l)) - 1;
+    const spare = (from < 0 || from === lastAt) && firstPair >= 0 && isLabel(lines[lastAt]) && paired.length - firstPair >= 4 && (paired.length - firstPair) % 2 === 0
+      && paired.slice(firstPair).every((l, i) => isKorean(l) === (i % 2 === 1)) && !/[가-힣](?:은|는|을|를|에|의|로|고|와|과|및)$/.test(paired[paired.length - 1]);
+    if (spare) from = lastAt;
+    const card = from < 0 && lastAt >= 2 && /^[A-Z][\w.'-]+(?: [A-Z][\w.'-]+){1,2}\s*\|\s*[A-Z][\w ,&/-]{2,40}$/.test(lines[lastAt]); // Jiwon Park | Senior Manager
+    if (card) from = lastAt;
     const tail = from < 0 ? [] : lines.slice(from).filter(Boolean);
     const body = from < 0 ? [] : lines.slice(0, from).filter(Boolean);
     const last = body[body.length - 1] || '';
     const translated = body.some(l => isKorean(l));
     const sure = tail.some(l => isPlace(l) || SIGN_OFF.test(l));
     // 해석을 단 글에서 영어 줄 바로 아래의 한 줄은 해석일 수 있다
-    const signs = (loneLabel && from <= firstKorean) || ((afterKorean || apart) && from === blank + 1) || trailing || (tail.some(isClue) && (sure || (translated ? isKorean(last) : tail.length >= 2 || body.length >= 2)));
-    if (signs && tail.length <= 8 && body.some(l => /[.!?,]$/.test(l))) tailFrom = from;
+    const signs = (loneLabel && from <= firstKorean) || ((afterKorean || apart) && from === blank + 1) || trailing || spare || card || (tail.some(isClue) && (sure || (translated ? isKorean(last) : tail.length >= 2 || body.length >= 2)));
+    if (signs && tail.length <= 8 && (spare || card || body.some(l => /[.!?,]$/.test(l)))) tailFrom = from;
   }
 
   src.forEach((original, i) => {
