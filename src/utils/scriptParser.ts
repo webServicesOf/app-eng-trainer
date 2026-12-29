@@ -34,7 +34,7 @@ const EMAIL_HEADER = /^(?:From|Sent|To|Cc|Bcc|Subject|Date|Reply-To):\s/i;
 const MONTH = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\.?';
 const FURNITURE = [
   /^(?:show )?transcript$/i, /^(?:\.{3}|…)?\s*(?:show )?(?:less|more)$/i, /^search (?:in video|transcript)$/i, /^get outlook for \w+$/i, /^https?:\/\/\S+$/i,
-  /^this (?:e-?mail|message)\b.*\b(?:confidential|privileged|intended)\b/i, /^(?:introduction|conclusion)$/i, /^(?:간략히|더보기)$/,
+  /^this (?:e-?mail|message)\b.*\b(?:confidential|privileged|intended)\b/i, /^(?:introduction|conclusion)$/i, /^(?:간략히|더보기)$/, /^(?:\d+\s?절|후렴|간주|전주)$/,
   /^[※☞■][^A-Za-z]*[가-힣][^A-Za-z]*$/, /^(?:숙제|과제|준비물|이름|날짜|(?:엄마|아빠|부모님|선생님)\s?확인)\s*[:：(]/, // 숙제·안내 줄
   /^(?:fwd?|fw|re):\s/i, /^(?:tel|phone|mobile|cell|fax)\b[.:]?\s*[+(\d][\d\s().+-]{5,}$/i, /^[+(]?\d[\d\s().-]{7,}$/, /^\S+@\S+\.\w+$/, /^스크립트(?: 표시)?$/,
   /^[-–—]\s*\d{1,4}\s*[-–—]$/, /^p(?:age)?\.?\s*\d{1,4}$/i, // 쪽 번호
@@ -50,14 +50,14 @@ const isFurniture = (l: string) => LYRIC_HEAD.test(l) || FURNITURE.some(re => re
 const PAGE_PREFIX = /^p\.\s?\d{1,4}\s+/i;
 const HANGUL = /[가-힣]/;
 const SPEAKER = /^([A-Z][A-Za-z.'’]*(?: [A-Z][A-Za-z.'’]*){0,2}|[A-Z]):\s+(?=\S)/;
-const NOT_SPEAKER = /^(?:notes?|warning|tips?|ps|example|remember|vocabulary|question|answer|summary|read more|image caption|image source|date|time|place|when|where|location|venue|address|phone|email|subject|dress code|price|cost|hours|menu)$/i;
+const NOT_SPEAKER = /^(?:notes?|warning|tips?|ps|example|remember|vocabulary|question|answer|summary|read more|image caption|image source|date|time|place|when|where|location|venue|address|phone|email|subject|dress code|price|cost|hours|menu|total|subtotal|tax|tip|photo|related|source|credit)$/i;
 const QA = /^([QA])[.)]\s+(?=\S)/;
 const BULLET = /^\s*(?:(?:[-*•–—]|\d{1,3}[.)])\s+|[①-⑳❶-❿]\s*)/;
 const ABBREVIATIONS = new Set([
   'mr', 'mrs', 'ms', 'dr', 'prof', 'sr', 'jr', 'st', 'vs', 'etc', 'e.g', 'i.e', 'inc', 'ltd', 'co', 'corp',
   'no', 'vol', 'fig', 'approx', 'dept', 'est', 'gen', 'gov', 'sen', 'rep', 'jan', 'feb', 'mar', 'apr', 'jun',
   'jul', 'aug', 'sep', 'sept', 'oct', 'nov', 'dec', 'a.m', 'p.m', 'ph.d',
-  'hr', 'hrs', 'min', 'mins', 'sec', 'secs', 'lb', 'lbs', 'oz', 'ft',
+  'hr', 'hrs', 'min', 'mins', 'sec', 'secs', 'lb', 'lbs', 'oz', 'ft', 'rm', 'apt',
 ]);
 // 'no.'·'mar.'처럼 일반 단어이기도 한 약어 — 뒤에 숫자가 올 때만 약어로 본다
 const NUMERIC_ABBREVIATIONS = new Set(['no', 'mar', 'fig', 'vol', 'co', 'rep', 'gen', 'est', 'dec', 'jun', 'sep']);
@@ -164,7 +164,13 @@ function splitTranslation(l: string): { en: string; ko: string } | null {
   // 단어장 "sore 아픈"
   const vocab = l.match(/^([A-Za-z][A-Za-z'’-]*(?: [A-Za-z'’-]+)?)\s+([가-힣][가-힣\s,~]*)$/);
   if (vocab && !/^(?:i|you|we|he|she|they)\b/i.test(vocab[1])) return { en: vocab[1], ko: vocab[2].trim() };
-  const after = l.match(/^([^가-힣]*[A-Za-z][^가-힣]*?)\s*((?:[([]\s*)?(?:\d[\d.,:~-]*)?[가-힣].*)$/); // "at two. 2시에 회의"의 2는 해석 쪽
+  // 화살표는 늘 영어와 해석을 가르는 기호다: "Half off today. → 50% 할인"
+  const arrow = l.split(/\s*(?:→|⇒|➡️?|=>|->)\s*/).filter(Boolean);
+  if (arrow.length === 2 && HANGUL.test(arrow[0]) !== HANGUL.test(arrow[1])) {
+    const [ko, en] = HANGUL.test(arrow[0]) ? arrow : [arrow[1], arrow[0]];
+    if (isKorean(ko) && /[A-Za-z]{2}/.test(en)) return { en, ko: clean(ko) };
+  }
+  const after = l.match(/^([^가-힣]*[A-Za-z][^가-힣]*?)\s*((?:[([]\s*)?(?:[$₩€£]?\d[\d.,:~-]*(?:%\s*)?)?[가-힣].*)$/); // "at two. 2시에 회의"의 2는 해석 쪽
   if (after && count(after[2], HANGUL_G) > count(after[2], /[A-Za-z]/g) * 2) {
     const en = after[1].replace(/\s*[-–—:=/|·]\s*$/, '').trim();
     // "I love 김치." 처럼 문장 속 한글 낱말이 아니라, 문장이 끝났거나 구분 기호·간격이 있을 때만
@@ -179,7 +185,7 @@ const HANGUL_G = /[가-힣]/g;
 
 interface Line { text: string; kind: 'en' | 'ko' | 'off'; breakBefore: boolean; speaker?: string }
 
-const endsSentence = (t: string) => /[.!?…]["'”’)\]]*$/.test(t);
+const endsSentence = (t: string) => /[.!?…]["'”’)\]]*$/.test(t) || /[\ud83c-\ud83e][\udc00-\udfff]\ufe0f?$/.test(t); // 이모지로 끝난 줄도 끝난 문장
 const startsLower = (t: string) => /^["'“‘(]?[a-z]/.test(t);
 
 /** 대본 창에서 이미 저장한 대본을 고칠 때는 아무 줄도 자동으로 빼지 않는다 */
@@ -309,6 +315,12 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
   const oneLineOneSentence = mode === 'line' || (unpunctuated && (linesLookWhole || looksLikeVerse));
   const separateLines = english.length >= 4 && english.filter(l => /^["'“‘(]?[A-Z0-9]/.test(l.text)).length >= english.length * 0.9; // 접힌 산문이라면 소문자로 시작하는 줄이 섞인다
   const widest = Math.max(0, ...english.map(l => l.text.length));
+  // 문자 메시지·가사처럼 일부러 줄을 바꾼 글: 마침표 없이 끝난 줄 다음이 대문자로 시작하거나, 마침표가 아주 드물다
+  const openPairs = lines.slice(1).map((l, i) => [lines[i], l]).filter(([a, b]) => a.kind === 'en' && b.kind === 'en' && !b.breakBefore && !endsSentence(a.text));
+  const midPhrase = english.filter(l => NEVER_LAST.test(l.text.split(/\s+/).pop() || '')).length;
+  const brokenByHand = !spoken && english.length >= 4 && average <= 12 && midPhrase <= english.length * 0.2
+    && ((openPairs.length >= 3 && openPairs.filter(([, b]) => /^["'“‘(]?[A-Z0-9]/.test(b.text)).length >= openPairs.length * 0.6)
+      || (average <= 9 && terminals <= english.length * 0.25));
 
   /** 앞줄과 이어진 글인지. 폭에 맞춰 접힌 줄만 잇고, 따로 쓴 줄(제목·사진 설명·낱말)은 나눈다 */
   const continues = (prev: string, next: string) => {
@@ -319,6 +331,7 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
       const abbreviation = /\.$/.test(prev) && (ABBREVIATIONS.has(word) || INITIALISM.test(word));
       return abbreviation && (startsLower(next) || !MAY_END_SENTENCE.has(word));
     }
+    if (brokenByHand) return NEVER_LAST.test(last) || /[,;–—-]$/.test(prev) || CONTINUES.test(next.split(/\s+/)[0]);
     if (spoken || unpunctuated || startsLower(next) || NEVER_LAST.test(last) || /[,;–—-]$/.test(prev)) return true;
     // 폭 때문에 접힌 줄이라면 다음 줄 첫 낱말이 앞줄에 들어갈 자리가 없었어야 한다
     return !separateLines && widest >= 28 && prev.length + 1 + next.split(/\s+/)[0].length > widest * 0.92;
@@ -381,10 +394,12 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
   };
 }
 
+/** 영어 문장에 합치는 한글 줄은 학습할 문장이 아니라 해석이다 */
+const isTranslation = (r: PreviewRow, rows: PreviewRow[]) => isKorean(r.text) && rows.some(x => !isKorean(x.text));
 const joinRows = (rows: PreviewRow[]): PreviewRow => (rows.length === 1 ? rows[0] : {
   ...rows[0],
-  text: rows.map(r => r.text).join(' '),
-  memo: rows.map(r => r.memo).filter(Boolean).join(' ') || undefined,
+  text: rows.filter(r => !isTranslation(r, rows)).map(r => r.text).join(' '),
+  memo: rows.map(r => (isTranslation(r, rows) ? r.text.replace(/^[\s→⇒➡\ufe0f=>:-]+/, '') : r.memo)).filter(Boolean).join(' ') || undefined,
   from: [rows[0].from![0], rows[rows.length - 1].from![1]],
   parts: rows,
 });
@@ -403,7 +418,7 @@ export function splitRow(input: PreviewRow[], i: number, word: number): PreviewR
   const row = rows[i];
   let pieces: PreviewRow[] | null = null;
   for (let k = 1, seen = 0; row.parts && k < row.parts.length; k++) {
-    seen += wordsOf(row.parts[k - 1].text).length;
+    if (!isTranslation(row.parts[k - 1], row.parts)) seen += wordsOf(row.parts[k - 1].text).length;
     if (seen === word) pieces = [joinRows(row.parts.slice(0, k)), joinRows(row.parts.slice(k))];
   }
   if (!pieces) {
@@ -411,7 +426,8 @@ export function splitRow(input: PreviewRow[], i: number, word: number): PreviewR
     const { parts, ...rest } = row;
     pieces = [{ ...rest, text: words.slice(0, word).join(' '), memo: undefined }, { ...rest, text: words.slice(word).join(' ') }];
   }
-  return [...rows.slice(0, i), ...pieces, ...rows.slice(i + 1)];
+  // 합칠 때 건너뛴 '뺀 줄'이 원래 자리(두 조각 사이)로 돌아가게 한다
+  return [...rows.slice(0, i), ...pieces, ...rows.slice(i + 1)].sort((x, y) => x.from![0] - y.from![0]);
 }
 
 /** 글을 고쳐 미리보기가 새로 만들어졌을 때, 손으로 나누고 합치고 뺀 것을 그대로인 줄에 다시 입힌다. lost = 옮기지 못한 곳 수 */

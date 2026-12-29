@@ -217,3 +217,33 @@ test('초대장 항목과 마침표가 드문 자막', () => {
 test('대문자로 시작하는 공지 줄', () => {
   expect(shown('가게 공지\nThank you for shopping with us\nShare this with your friends\nSubscribe to our monthly box and save ten percent\nRead the label before you wash it\nAll sales are final\nSign up at the counter today!')).toEqual(['~가게 공지', 'Thank you for shopping with us', 'Share this with your friends', 'Subscribe to our monthly box and save ten percent', 'Read the label before you wash it', 'All sales are final', 'Sign up at the counter today!']);
 });
+
+test('화살표 해석, 합계, 방 번호', () => {
+  const memo = (raw: string) => parseScript(raw).sentences.map(q => [q.text, q.memo]);
+  expect(memo('Half off today. → 50% 할인')).toEqual([['Half off today.', '50% 할인']]);
+  expect(memo('Half off today! → 50% 할인')).toEqual([['Half off today!', '50% 할인']]);
+  expect(memo('The meeting is at two → 2시에 회의예요')).toEqual([['The meeting is at two', '2시에 회의예요']]);
+  expect(memo('Half off today. 50% 할인')).toEqual([['Half off today.', '50% 할인']]);
+  expect(texts('Total: $20.50\nTotal: $3.00')).toEqual(['Total: $20.50', 'Total: $3.00']);
+  expect(texts('Pick up your badge in Rm. 204. Then come back.')).toEqual(['Pick up your badge in Rm. 204.', 'Then come back.']);
+});
+
+test('일부러 줄을 바꾼 가사와 문자 메시지', () => {
+  expect(texts('hey hey we\'re not done yet\n(not done yet)\n\nthe city\'s loud but i\'m louder\nooh-ooh, ooh-ooh\n1, 2, 3, go!\ni said "stay" you said "maybe"\nfade out'))
+    .toEqual(["hey hey we're not done yet", '(not done yet)', "the city's loud but i'm louder", 'ooh-ooh, ooh-ooh', '1, 2, 3, go!', 'i said "stay" you said "maybe"', 'fade out']);
+  expect(texts("Hi! Thanks for your message.\nWe open at 9:00 and close at 6:30 on weekdays\nSunday hours: 10:00 - 4:00\nNote: we are closed on public holidays.\n2 for $5 this week only!!\nyour cake will be ready by 3 pm tomorrow 🎂\nCall us at 010-1234-5678 if anything changes\nBest,\nMin's Bakery"))
+    .toEqual(['Hi!', 'Thanks for your message.', 'We open at 9:00 and close at 6:30 on weekdays', 'Sunday hours: 10:00 - 4:00', 'Note: we are closed on public holidays.', '2 for $5 this week only!!', 'your cake will be ready by 3 pm tomorrow 🎂', 'Call us at 010-1234-5678 if anything changes', "Best, Min's Bakery"]);
+  // 폭에 맞춰 접힌 글은 그대로 잇는다
+  expect(texts('The big brown\ndog ran up the\nhill and sat down.\nLily saw the\nred ball by\nthe old tree.')).toEqual(['The big brown dog ran up the hill and sat down.', 'Lily saw the red ball by the old tree.']);
+  expect(texts('The new ferry line that opened\nlast week carried more people\nthan the city had expected, and\nmany riders said they waited an\nhour. City staff promised extra\nboats before summer.')).toHaveLength(2);
+});
+
+test('한글 줄을 앞 문장과 합치면 해석이 되고, 뺀 줄은 두 번 나오지 않는다', () => {
+  const m = mergeRows([{ text: 'Half off today.' }, { text: '→ 오십 퍼센트 할인' }, { text: 'Come in.' }], 0, 1);
+  expect(m.map(q => [q.text, q.memo])).toEqual([['Half off today.', '오십 퍼센트 할인'], ['Come in.', undefined]]);
+  const base = [{ text: 'It had the mitten.' }, { text: '[Picture]', off: true }, { text: '"Good boy, Max!" Lily said.' }, { text: 'Bye now.' }];
+  const back = splitRow(mergeRows(base, 0, 2), 0, 4);
+  expect(back.map(q => q.text)).toEqual(base.map(q => q.text));
+  const after = [...base.slice(0, 3), { text: 'Bye for now.' }];
+  expect(rebaseRows(base, back, after).rows.map(q => q.text)).toEqual(after.map(q => q.text));
+});

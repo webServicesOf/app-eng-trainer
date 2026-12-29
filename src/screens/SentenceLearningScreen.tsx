@@ -77,7 +77,7 @@ const SentenceLearningScreen: React.FC = () => {
         found.savedIndices = rows.filter(r => r.articleId === id).map(r => r.sentenceIndex);
       }
       const asked = parseInt(searchParams.get('sentence') || '', 10);
-      const start = asked || (only ? Math.min(...Array.from(only)) : found.lastIndex) || 1;
+      const start = asked || (only ? Math.min(...Array.from(only)) : Number(sessionStorage.getItem(`pos:${id}`)) || found.lastIndex) || 1; // 새로고침 직전 위치 우선
       setCurrentIndex(start >= 1 && start <= found.sentences.length ? start : 1);
       if (asked) useLearningStore.setState({ isCumulative: false });
       if (searchParams.get('autoplay')) playAfterMove.current = true;
@@ -98,10 +98,11 @@ const SentenceLearningScreen: React.FC = () => {
   }, [partial]);
   useEffect(() => {
     if (!article) return;
+    if (!partial) sessionStorage.setItem(`pos:${article.id}`, String(currentIndex));
     const t = setTimeout(() => void savePosition(), 400);
     return () => clearTimeout(t);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentIndex, article?.id, savePosition]);
+  }, [currentIndex, article?.id, partial, savePosition]);
   useEffect(() => {
     const persist = async (leaving: boolean) => {
       await savePosition(leaving);
@@ -112,6 +113,7 @@ const SentenceLearningScreen: React.FC = () => {
     document.addEventListener('visibilitychange', onHide);
     return () => {
       document.removeEventListener('visibilitychange', onHide);
+      if (articleRef.current) sessionStorage.removeItem(`pos:${id}`); // 아직 불러오는 중이면 새로고침 전 위치를 지우지 않는다
       void persist(true); // 위치는 첫 await 전에 읽으므로 바로 초기화해도 된다
       resetLearningState(); // 저장이 끝난 뒤에 초기화하면 새로 연 화면의 위치를 1로 되돌린다
       speechService.stop();

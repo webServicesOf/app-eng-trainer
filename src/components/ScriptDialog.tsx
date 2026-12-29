@@ -108,9 +108,12 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
     setSelected(k);
   };
   const splitAt = (i: number, word: number) => {
-    focusNext.current = `row-${i + 1}`;
-    setRows(splitRow(rows, i, word));
-    setSelected(i + 1);
+    const next = splitRow(rows, i, word);
+    let at = i + 1;
+    while (next[at]?.off) at++; // 두 조각 사이로 돌아온 뺀 줄은 건너뛴다
+    focusNext.current = `row-${at}`;
+    setRows(next);
+    setSelected(at);
   };
   const onlyLink = /^\s*https?:\/\/\S+\s*$/.test(text);
   const ready = rows.length > 0 && !onlyLink; // 전부 뺐어도 미리보기는 남겨 되살릴 수 있게
