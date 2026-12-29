@@ -232,7 +232,7 @@ test('일부러 줄을 바꾼 가사와 문자 메시지', () => {
   expect(texts('hey hey we\'re not done yet\n(not done yet)\n\nthe city\'s loud but i\'m louder\nooh-ooh, ooh-ooh\n1, 2, 3, go!\ni said "stay" you said "maybe"\nfade out'))
     .toEqual(["hey hey we're not done yet", '(not done yet)', "the city's loud but i'm louder", 'ooh-ooh, ooh-ooh', '1, 2, 3, go!', 'i said "stay" you said "maybe"', 'fade out']);
   expect(texts("Hi! Thanks for your message.\nWe open at 9:00 and close at 6:30 on weekdays\nSunday hours: 10:00 - 4:00\nNote: we are closed on public holidays.\n2 for $5 this week only!!\nyour cake will be ready by 3 pm tomorrow 🎂\nCall us at 010-1234-5678 if anything changes\nBest,\nMin's Bakery"))
-    .toEqual(['Hi!', 'Thanks for your message.', 'We open at 9:00 and close at 6:30 on weekdays', 'Sunday hours: 10:00 - 4:00', 'Note: we are closed on public holidays.', '2 for $5 this week only!!', 'your cake will be ready by 3 pm tomorrow 🎂', 'Call us at 010-1234-5678 if anything changes', 'Best,']);
+    .toEqual(['Hi!', 'Thanks for your message.', 'We open at 9:00 and close at 6:30 on weekdays', 'Sunday hours: 10:00 - 4:00', 'Note: we are closed on public holidays.', '2 for $5 this week only!!', 'your cake will be ready by 3 pm tomorrow 🎂', 'Call us at 010-1234-5678 if anything changes', 'Best,', "Min's Bakery"]);
   // 폭에 맞춰 접힌 글은 그대로 잇는다
   expect(texts('The big brown\ndog ran up the\nhill and sat down.\nLily saw the\nred ball by\nthe old tree.')).toEqual(['The big brown dog ran up the hill and sat down.', 'Lily saw the red ball by the old tree.']);
   expect(texts('The new ferry line that opened\nlast week carried more people\nthan the city had expected, and\nmany riders said they waited an\nhour. City staff promised extra\nboats before summer.')).toHaveLength(2);
@@ -484,5 +484,29 @@ test('일정 속 시각과 문장 속 시각, 시간 범위, 메일 서명', () 
   expect(shown("1 p.m. We go home at\n2 o'clock.")).toEqual(["1 p.m. We go home at 2 o'clock."]);
   expect(shown('My sis-\nter-in-law has an up-\nto-date list.')).toEqual(['My sister-in-law has an up-to-date list.']);
   const mail = parseScript('Please call me soon. I will wait.\n\nBest regards,\nThomas Reed\nRetired Engineer').rows;
-  expect(mail.filter(r => r.off).map(r => r.text)).toEqual(['Thomas Reed', 'Retired Engineer']);
+  expect(mail.filter(r => r.off).map(r => r.text)).toEqual(['Retired Engineer']);
+});
+
+test('줄표 앞뒤나 PM 앞에서 줄이 바뀐 범위', () => {
+  const kept = [
+    ['The sync moved to 3:00 PM\n– 4:30 PM on Friday.', 'The sync moved to 3:00 PM – 4:30 PM on Friday.'],
+    ['We meet from 3:00\nPM - 4:30\nPM on Friday.', 'We meet from 3:00 PM - 4:30 PM on Friday.'],
+    ['Prices start at $20\n- $35 per box.', 'Prices start at $20 - $35 per box.'],
+    ['Our new year hours are 8\n- 4, Monday\n- Friday.', 'Our new year hours are 8 - 4, Monday - Friday.'],
+    ['Roads close from 8 a.m.\n- noon.', 'Roads close from 8 a.m. - noon.'],
+  ];
+  kept.forEach(([raw, want]) => expect(shown(raw)).toEqual([want]));
+  // 목록은 그대로 나눈다
+  expect(shown('Bring these on May 3\n- 2 pens\n- 1 book')).toEqual(['Bring these on May 3', '2 pens', '1 book']);
+  // 자막의 시간 표시는 범위에 섞이지 않는다
+  expect(shown('0:01\nit shows the 8:10\n0:05\n- 8:25 window for my bus').join(' ')).toBe('it shows the 8:10 - 8:25 window for my bus');
+  const strip = parseScript('18:00 load in\n19:00 doors open\n8 p.m. - 9 p.m. merch table\n9 p.m. first set', 'auto', { times: 'strip' });
+  expect(strip.rows.map(r => r.text)).toEqual(['load in', 'doors open', 'merch table', 'first set']);
+});
+
+test('메일 서명은 이름을 남기고 직함부터 뺀다. 본문은 빼지 않는다', () => {
+  const off = (t: string) => parseScript(t).rows.filter(r => r.off).map(r => r.text);
+  expect(off('It is done.\nBest regards,\nJiwon Park\nSenior Manager, APAC Sales\nNexSales Inc.')).toEqual(['Senior Manager, APAC Sales', 'NexSales Inc.']);
+  expect(off('The build is green.\nThanks,\nCheck the logs\nRestart the worker')).toEqual([]);
+  expect(off('It is nice.\nThank you,\nI love the card\nSee you soon')).toEqual([]);
 });

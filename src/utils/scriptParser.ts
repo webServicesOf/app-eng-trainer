@@ -320,11 +320,50 @@ function glueLines(src: string[], isSubtitle: boolean, stripTimes: boolean, word
 
 const seconds = (l: string) => (l.match(/\d{1,2}(?::\d{2})+/)?.[0] || '').split(':').reduce((n, x) => n * 60 + Number(x), 0);
 /** 뒤에 말이 더 와야 하는 줄: "Doors open at" */
+// "8 p.m. first set", "9:30 AM - 10:15 AM Standup"
+const AMPM_TIME = /^\s*\d{1,2}(?::\d{2})?\s*[ap]\.?m\b\.?(?:\s*(?:[-–—~]|to)\s*\d{1,2}(?::\d{2})?(?:\s*[ap]\.?m\b\.?)?)?\s*(?:[-–—|:]\s+)?/i;
+const startsWithTime = (l = '') => LEADING_TIME.test(l) || AMPM_TIME.test(l);
+const dropItemTime = (l: string) => l.replace(AMPM_TIME.test(l) ? AMPM_TIME : ITEM_TIME, '');
+/** i번째 줄이 일정의 시작인지 */
+const isItemAt = (src: string[], i: number): boolean => {
+  const [l, prev = ''] = [src[i], src[i - 1]];
+  if (!startsWithTime(l) || inSentence(src, i)) return false;
+  if (!AMPM_TIME.test(l)) return true;
+  const rest = dropItemTime(l).trim();
+  return !/^(?:is|was|on|and|or|to|in|at|for|but|every|sharp|until|today|tomorrow|tonight)\b|^[,.;?!]/.test(rest) && (/^["'“‘(]?[A-Z]/.test(rest) || !prev.trim() || endsSentence(prev) || startsWithTime(prev));
+};
+const RANGE_POINT = '(?:noon|midnight|(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+const RANGE_LEFT = new RegExp(`(?:\\b${RANGE_POINT}\\s\\d{1,2}|\\d(?:st|nd|rd|th|[%kKmM])?|\\d\\s*[ap]\\.?m\\.?|\\b${RANGE_POINT})$`, 'i');
+const RANGE_RIGHT = new RegExp(`^\\s*[-–—]\\s+(?:[$£€₩]?\\d|${RANGE_POINT}\\b)`, 'i');
+/** 줄표 앞에서 줄이 바뀐 범위인지: "from 11:30 / - 1:30", "$20 / - $35", "Monday / - Friday" */
+const isRange = (above = '', l = '') => RANGE_LEFT.test(above.trim()) && RANGE_RIGHT.test(l) && (!/^\s*\d{1,2}:\d{2}$/.test(above) || /^\s*[-–—]\s+\d{1,2}:\d{2}/.test(l));
+/** 줄표 앞뒤에서 갈라진 범위를 한 줄로 잇는다. 목록의 "- 3 eggs / - 2 cups"는 그대로 둔다 */
+function joinRanges(src: string[]): string[] {
+  const out: string[] = [];
+  src.forEach((l, i) => {
+    const above = out[out.length - 1] || '';
+    const listed = BULLET.test(above) || (/^\s*[-–—]\s/.test(src[i + 1] || '') && !((/,/.test(l) || wordsOf(l).length >= 4) && isRange(l, src[i + 1])));
+    const openTime = /^\s*\d{1,2}(?::\d{2})?(?:\s*[ap]\.?m\.?)?\s*[-–—]\s*$/i.test(above) && /^\s*\d{1,2}:\d{2}/.test(l);
+    const meridiem = /\b\d{1,2}(?::\d{2})?$/.test(above.trim()) && l.match(/^\s*((?:[AP]M\b|[ap]\.m\.|[ap]m\b)\S*)\s*(.*)$/); // 3:00 / PM
+    const loneDash = /^\s*[-–—]\s*$/.test(l) && isRange(above, `${l.trim()} ${(src[i + 1] || '').trim()}`);
+    const afterDash = /\s[-–—]$/.test(above) && isRange(above.replace(/\s*[-–—]$/, ''), `- ${l.trim()}`);
+    // 줄 길이로 접힌 글인지 판단하므로, 줄을 통째로 붙이지 않고 PM만 윗줄로 올린다
+    if (meridiem && /^[-–—](?:\s|$)/.test(meridiem[2])) { out[out.length - 1] = `${above.trimEnd()} ${l.trim()}`; return; }
+    if (meridiem) {
+      out[out.length - 1] = `${above.trimEnd()} ${meridiem[1]}`;
+      if (meridiem[2]) out.push(meridiem[2]);
+      return;
+    }
+    if (openTime || loneDash || afterDash || (!listed && isRange(above, l))) out[out.length - 1] = `${above.trimEnd()} ${l.trim()}`;
+    else out.push(l);
+  });
+  return out;
+}
 const awaitsMore = (l = '') => NEVER_LAST.test(l.trim().split(/\s+/).pop() || '');
 /** i번째 줄 앞의 시각이 앞 문장에 이어지는지. "18:00 load in"처럼 앞줄도 일정이면 아니다 */
 const inSentence = (src: string[], i: number): boolean => {
   if (/\b(?:at|to|by|from|until|till|before|after|between|around)$/i.test((src[i - 1] || '').trim())) return true; // 시각 앞에 오는 말
-  if (i < 1 || LEADING_TIME.test(src[i - 1]) || !(awaitsMore(src[i - 1]) || /[-–—,]\s*$/.test(src[i - 1]))) return false;
+  if (i < 1 || startsWithTime(src[i - 1]) || !(awaitsMore(src[i - 1]) || /[-–—,]\s*$/.test(src[i - 1]))) return false;
   const stamp = i > 1 && LEADING_TIME.test(src[i - 2]) && !src[i - 2].replace(LEADING_TIME, '').trim(); // 앞줄의 일정이 시작된 시각
   return !stamp || inSentence(src, i - 2);
 };
@@ -340,15 +379,15 @@ const ITEM_TIME = /^\s*[[(]?\d{1,2}:\d{2}[\])]?(?:\s*(?:[-–—~]|to)\s*\d{1,2}
 /** 시간표를 일정마다 한 줄로 정리한다. 문장 속에서 줄 앞에 온 시각("open at / 9:00")은 건드리지 않는다 */
 function layTimetable(src: string[], drop: boolean): string[] {
   const out: string[] = [];
-  const isTime = (l = '') => LEADING_TIME.test(l) && !l.replace(ITEM_TIME, '').trim();
+  const isTime = (l = '') => startsWithTime(l) && !dropItemTime(l).trim();
   for (let i = 0; i < src.length; i++) {
     const [line, next = ''] = [src[i], src[i + 1]];
-    if (!LEADING_TIME.test(line) || inSentence(src, i)) { out.push(line); continue; }
+    if (!isItemAt(src, i)) { out.push(line); continue; }
     const alone = isTime(line);
-    const joined = alone && next.trim() && !LEADING_TIME.test(next) && (/^\s*["'“‘(]?[A-Z]/.test(next) || !(src[i - 1] || '').trim() || isTime(src[i - 2]));
-    if (alone ? !joined : !/^["'“‘(]?[A-Za-z0-9]/.test(line.replace(ITEM_TIME, ''))) { out.push(line); continue; }
+    const joined = alone && next.trim() && !startsWithTime(next) && (/^\s*["'“‘(]?[A-Z]/.test(next) || !(src[i - 1] || '').trim() || isTime(src[i - 2]));
+    if (alone ? !joined : !/^["'“‘(]?[A-Za-z0-9]/.test(dropItemTime(line))) { out.push(line); continue; }
     const text = joined ? `${line.trim()} ${next.trim()}` : line;
-    out.push('', drop ? text.replace(ITEM_TIME, '') : text);
+    out.push('', drop ? dropItemTime(text) : text);
     if (joined) i++;
     // 일정이 다음 줄로 이어지지 않으면 거기서 끊는다
     const after = src[i + 1] || '';
@@ -377,19 +416,25 @@ interface ParseOptions { editing?: boolean; speakers?: string[]; times?: 'keep' 
 
 /** 붙여넣은 대본(일반 글·유튜브 스크립트·SRT/VTT·영한 대역)을 학습 문장으로 바꾼다. */
 export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = false, speakers = [], times }: ParseOptions = {}): ParsedScript {
-  const pasted = raw.replace(/\r\n?/g, '\n').replace(/[\u200b\ufeff]/g, '').replace(/\u00a0/g, ' ').split('\n');
+  const rawLines = raw.replace(/\r\n?/g, '\n').replace(/[\u200b\ufeff]/g, '').replace(/\u00a0/g, ' ').split('\n');
+  // 자막의 시간 표시(0:05)는 범위의 앞부분이 아니다
+  const isCaption = rawLines.some(l => CUE_TIMING.test(l)) || (rawLines.filter(l => LEADING_TIME.test(l)).length >= 2 && !isTimetable(rawLines));
+  const pasted = editing || mode === 'line' || isCaption ? rawLines : joinRanges(rawLines);
   // [00:12.40] 꼴 시간이 붙은 가사는 한 줄이 한 마디다
   const isLyrics = !editing && pasted.filter(l => /^\s*\[\d{1,2}:\d{2}[.:]\d{2,3}\]/.test(l)).length >= Math.max(3, pasted.filter(l => l.trim()).length * 0.5);
   const byLine = mode === 'line' || isLyrics;
   const isSubtitle = !editing && pasted.some(l => CUE_TIMING.test(l));
   const filled = pasted.filter(l => l.trim()).length;
   // "7:30 is too early." 같은 문장을 지키기 위해, 시간으로 시작하는 줄이 2개 이상일 때만 시간 표시로 본다
-  const timedLines = pasted.filter(l => LEADING_TIME.test(l)).length;
+  // "8 p.m."으로 시작하는 줄은 시간표에서만 센다. 자막의 시간 표시는 0:12 꼴이다
+  const clockLines = pasted.filter(l => LEADING_TIME.test(l)).length;
+  const timetable = isTimetable(pasted);
+  const items = pasted.filter((l, i) => isItemAt(pasted, i));
+  const timedLines = clockLines + (timetable ? items.filter(l => AMPM_TIME.test(l)).length : 0);
   // 긴 메일 속의 일정 몇 줄도 알아본다: "9:30 Drive to the lighthouse"
-  const clearItems = pasted.filter((l, i) => LEADING_TIME.test(l) && !inSentence(pasted, i));
-  const isAgenda = clearItems.length >= 2 && isTimetable(pasted) && clearItems.every(l => /^["'“‘(]?[A-Z]/.test(l.replace(ITEM_TIME, '')));
+  const isAgenda = items.length >= 2 && timetable && items.every(l => /^["'“‘(]?[A-Z]/.test(dropItemTime(l)));
   const timed = !editing && !isSubtitle && timedLines >= 2 && (timedLines >= filled * 0.2 || isAgenda);
-  const isTable = timed && (isTimetable(pasted) || times === 'keep');
+  const isTable = timed && (timetable || times === 'keep');
   const stripTimes = timed && !isTable; // 자막의 시간 표시
   const spoken = isSubtitle || stripTimes; // 자막은 줄이 말 중간에서 끊긴다
   const hyphenated: HyphenWord[] = [];
@@ -433,11 +478,15 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
   let blankBreaks = 0;
   const off = (text: string) => { lines.push({ text, kind: 'off', breakBefore: true }); breakNext = true; };
 
-  // "Best regards," 뒤의 짧은 줄들(이름·직함)은 서명이다
+  // "Best regards," 과 이름 뒤의 직함·회사·연락처는 서명이다. "Thanks, / Check the logs"는 본문이므로 모두 이름처럼 대문자로 시작할 때만
   const lastClosing = spoken || editing || byLine ? -1 : src.map(l => l.trim()).reduce((at, l, i) => (/,$/.test(l) && /^[A-Z]/.test(l) && CLOSING.test(l.slice(0, -1)) ? i : at), -1);
   const signed = lastClosing < 0 ? [] : src.slice(lastClosing + 1).filter(l => l.trim());
-  const signatureFrom = signed.length > 0 && signed.length <= 6 && src.slice(0, lastClosing).some(l => /[.!?]\s*$/.test(l))
-    && signed.every(l => CONTACT.test(l.trim()) || isFurniture(l.trim()) || (/^[A-Z]/.test(l.trim()) && wordsOf(l).length <= 6 && !/[.!?,:]$/.test(l.trim()))) ? lastClosing + 1 : Infinity;
+  const isNameLike = (l: string) => wordsOf(l).length <= 7 && /^[A-Z]/.test(l) && (!/[.!?,:]$/.test(l) || /\b(?:Inc|Ltd|Co|Corp|Jr|Sr|Ph\.?D)\.$/.test(l))
+    && wordsOf(l).every(w => /^[^a-z]/.test(w) || /^(?:of|the|and|for|at|in|de|van|von)$/.test(w));
+  const isSigned = signed.length > 1 && signed.length <= 7 && src.slice(0, lastClosing).some(l => /[.!?]\s*$/.test(l))
+    && signed.every(l => CONTACT.test(l.trim()) || isFurniture(l.trim()) || isNameLike(l.trim()));
+  // 맺음말 바로 아래의 이름은 편지의 일부로 남긴다
+  const signatureFrom = isSigned ? src.findIndex((l, i) => i > lastClosing && !!l.trim()) + 1 : Infinity;
 
   src.forEach((original, i) => {
     if (i >= signatureFrom && original.trim()) { off(original.trim()); return; }
@@ -498,8 +547,7 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
     const lone = n > 1 ? numbered[at - 1]?.n !== n - 1 && numbered[at + 1]?.n !== n + 1 : dashes === 1 && /^\s*[-–—]\s+[a-z]/.test(l); // 줄표도 하나뿐이면 문장 속 줄표
     // "on Mar. / 3.", "ranked No. / 1." 은 순서와 상관없이 본문의 숫자다
     const numberAwaited = n > 0 && wordsOf(above).length >= 3 && (/\s(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec|Rm|Vol|Ch|Fig|Apt|pp?)\.$/.test(above) || /[a-z] No\.$/.test(above) || MONTH_END.test(above));
-    const range = /\d$/.test(above) && /^\s*[-–—]\s+\d/.test(l); // "from 11:30 / - 1:30"
-    const wrappedMark = numberAwaited || range || (lone && !!above && !endsSentence(above) && !/:$/.test(above));
+    const wrappedMark = numberAwaited || (!BULLET.test(above) && !/^\s*[-–—]\s/.test(src[i + 1] || '') && isRange(above, l)) || (lone && !!above && !endsSentence(above) && !/:$/.test(above));
     const item = !editing && BULLET.test(l) && !wrappedMark;
     if (item) { l = l.replace(BULLET, '').replace(KOREAN_TAG, '').trim(); breakBefore = true; }
     // "중요: take medicine = 약을 먹다"
@@ -589,6 +637,7 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
     if (/^[-–—]\s/.test(next) && !line.item) return true;
     if (verse) return false;
     if (!spoken && (CLOSING.test(prev) || CLOSING.test(next))) return false;
+    if (!spoken && /^(?:thanks|many thanks|thank you),$/i.test(prev) && /^[A-Z][a-z]+(?:\s+[A-Z][a-z]*\.?){0,2}$/.test(next)) return false; // Thank you, / Anna
     if ((/\s[A-Z][a-z]+$/.test(prev) && STREET.test(next)) || (PLACE_HEAD.test(prev) && /^[A-Z][a-z]/.test(next))) return true; // 221 Maple / Street, New / Hampshire
     if (upperBreaks && !splitSentences(prev)[1] && startsUpper(next)) return NEVER_LAST.test(last) || /[,;–—-]$/.test(prev);
     if (!spoken && !unpunctuated && !NEVER_LAST.test(last) && !/[,;:–—-]$/.test(prev) && (ALWAYS_STARTS.test(next) || (/^(?:me|us|him|them)$/i.test(last) && /^I\b/.test(next)))) return false;
@@ -658,7 +707,7 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
     sentences: toSentences(rows),
     timestampsRemoved: spoken || (isTable && times === 'strip'),
     translations: drafts.filter(d => d.memo).length,
-    timed: timed && pasted.some((l, i) => LEADING_TIME.test(l) && !inSentence(pasted, i)), // 접혀서 줄 앞에 온 시각뿐이면 뺄 시간이 아니다
+    timed: timed && items.length > 0, // 접혀서 줄 앞에 온 시각뿐이면 뺄 시간이 아니다
     noiseRemoved,
     hyphenated,
     noPunctuation: unpunctuated && !oneLineOneSentence && drafts.length > 1,
@@ -726,7 +775,7 @@ export function splitAtBreaks(input: PreviewRow[], i: number): PreviewRow[] {
 }
 
 /** 줄 앞 시간을 넣고 뺀 선택이 어느 글의 것인지 알아보는 열쇠 */
-export const timeKey = (text: string) => text.split('\n').filter(l => LEADING_TIME.test(l)).slice(0, 2).join('|');
+export const timeKey = (text: string) => text.split('\n').filter(startsWithTime).slice(0, 2).join('|');
 
 /** 글을 고쳐 미리보기가 새로 만들어졌을 때, 손으로 나누고 합치고 뺀 것을 그대로인 줄에 다시 입힌다. lost = 옮기지 못한 곳 수 */
 export function rebaseRows(before: PreviewRow[], edited: PreviewRow[], after: PreviewRow[]): { rows: PreviewRow[]; lost: number } {

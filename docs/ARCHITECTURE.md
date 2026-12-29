@@ -189,11 +189,11 @@ Primary study screen (`/learn-audio/:id`). Plays MP3 (WebAudio) or YouTube IFram
 - 저장: IndexedDB `articles` + Drive `sys/scripts.json` 병합(`updatedAt` 최신 우선, 삭제 시각 기록). 로그인 없이도 이 기기에서 동작. 부분 수정은 `localDB.patchArticle`(여러 탭 안전).
 - `parseScript`는 `rows`(미리보기 줄)와 `sentences`를 돌려준다. **자동으로 뺀 줄은 `off: true`로 rows에 남겨 화면에 보여 준다** — 말없이 지우는 규칙을 추가하지 않는다. 예외는 시간 표시와 효과음 표시로, 제거했다는 문구를 띄운다. 시간은 '시간 넣기'로 되살릴 수 있다.
 - 저장된 대본을 고칠 때(`editing`)는 어떤 줄도 자동으로 빼지 않는다.
-- 줄바꿈 처리 순서: 시간표 판정(`isTimetable`)·정리(`layTimetable`) → 낱말·숫자·주소 가운데서 바뀐 줄 잇기(`glueLines`) → 뺄 줄 고르기 → 문단 잇기(`continues`) → 문장 나누기(`splitSentences`). 시간 표시를 알아보기 전에 줄을 이으면 시간이 문장에 섞인다.
+- 줄바꿈 처리 순서: 갈라진 범위 잇기(`joinRanges`) → 시간표 판정(`isTimetable`)·정리(`layTimetable`) → 낱말·숫자·주소 가운데서 바뀐 줄 잇기(`glueLines`) → 뺄 줄 고르기 → 문단 잇기(`continues`) → 문장 나누기(`splitSentences`). 시간 표시를 알아보기 전에 줄을 이으면 시간이 문장에 섞인다.
 - `SentenceEntry.breaks`(낱말 자리)는 이어 붙인 줄바꿈이다. 미리보기에 ↵로 보이고 '줄바꿈대로 나누기'(`splitAtBreaks`)가 쓴다.
 - 글만으로 정할 수 없는 것은 화면에서 한 번에 되돌리게 한다: 줄 끝에서 이은 낱말(`hyphenated`, `swapWord`: 붙이기·하이픈·띄어 쓰기), 줄 앞의 시간(`timed`, `times` 옵션. 선택은 `timeKey`로 그 글에만 적용).
 - '한 줄에 한 문장'은 줄을 잇지 않는다. 자막은 낱말 가운데서 줄을 바꾸지 않으므로 하이픈을 지우지 않는다.
-- 규칙을 바꾸면 `scriptParser.test.ts`의 접기 검사(폭·구두점·자막 형식 세 가지·시간표가 섞인 글)로 빠지는 내용이 없는지 확인한다.
+- 규칙을 바꾸면 `scriptParser.test.ts`의 접기 검사(폭·구두점·자막 형식 세 가지·시간표가 섞인 글·범위)로 빠지는 내용이 없는지 확인한다.
 - 미리보기에서 손으로 고친 결과는 `rebaseRows`가 글이 바뀐 뒤에도 그대로인 줄에 다시 입힌다.
 - 수정 저장 시 저장 문장·건너뛰기·학습 위치는 `mapSentences`로 문장을 따라 옮긴다.
 

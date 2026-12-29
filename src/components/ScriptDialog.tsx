@@ -319,7 +319,7 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
                 </ToggleButtonGroup>
               </Box>
               <Typography variant="caption" color="text.secondary" component="p" sx={{ mb: 0.5 }}>
-                문장을 누르면 나누거나 합칠 수 있습니다.{offCount > 0 && ' 줄 그은 글은 학습에서 빠집니다. 저장하기 전에 ‘넣기’로 되살릴 수 있습니다.'}
+                문장을 누르면 나누거나 합칠 수 있습니다.{offCount > 0 && ' 줄 그은 글은 연락처·서명·쪽 번호처럼 보여 학습에서 뺐습니다. 저장하기 전에 ‘넣기’로 되살릴 수 있습니다.'}
                 {joins > 0 && !parsed.timestampsRemoved && ` ↵ ${joins}곳은 이어 붙인 줄바꿈입니다. 잘못 붙은 문장은 눌러서 ‘줄바꿈대로 나누기’${article ? '' : ', 가사나 목록이면 위의 ‘한 줄에 한 문장’'}.`}
                 {joins > 0 && parsed.timestampsRemoved && !parsed.noPunctuation && ' ↵는 자막 줄이 바뀌던 자리입니다. 문장을 누르면 ‘줄바꿈대로 나누기’로 나눌 수 있습니다.'}
                 {lost > 0 && ' 글을 바꾼 자리의 문장은 새로 나눴습니다.'}
