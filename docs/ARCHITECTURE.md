@@ -22,11 +22,16 @@ src/
 ├── App.tsx                  # Routes, theme, GoogleOAuthProvider wrapper
 ├── components/
 │   ├── GlobalAuthManager.tsx  # OAuth token lifecycle
-│   └── ReAuthDialog.tsx       # Re-auth prompt on token expiry
+│   ├── ReAuthDialog.tsx       # Re-auth prompt on token expiry
+│   ├── ScriptDialog.tsx       # 대본 추가·수정: 붙여넣기 → 미리보기(나누기·합치기·빼기·넣기) → 저장
+│   ├── PlayerBar.tsx          # 두 학습 화면 공용 재생 버튼
+│   ├── HeaderButton.tsx       # 아이콘 + 이름 버튼 (학습 화면 상단, 홈 목록)
+│   ├── TextSizeControl.tsx    # 글자 크기
+│   └── ShortcutHelp.tsx       # 설정 안의 단축키 안내
 ├── screens/
 │   ├── HomeScreen.tsx           # Deck list, upload, review management
 │   ├── AudioLearningScreen.tsx  # Main study screen: audio seek + word highlight + YouTube sync
-│   ├── SentenceLearningScreen.tsx # Text-based study (legacy, Google Sheets flow)
+│   ├── SentenceLearningScreen.tsx # 대본 학습: 음성 파일 없이 브라우저 음성으로 읽어 줌
 │   ├── TimestampEditorScreen.tsx  # Sentence boundary editor (wavesurfer)
 │   └── SavedSentencesScreen.tsx   # Saved sentences deck
 ├── stores/
@@ -35,8 +40,15 @@ src/
 │   ├── googleDriveService.ts    # Drive CRUD, index.json manifest, folder layout
 │   ├── audioSeekService.ts      # WebAudio API: sentence/word-level playback
 │   ├── database.ts              # Dexie IndexedDB (MP3 cache + legacy text articles)
-│   ├── googleCloudTtsService.ts # TTS (legacy)
+│   ├── speechService.ts         # 대본 읽기 (브라우저 음성, 키가 있으면 Cloud TTS)
+│   ├── googleCloudTtsService.ts # Cloud TTS
 │   └── googleSheetsService.ts   # Sheets fetch (legacy)
+├── utils/
+│   ├── scriptParser.ts        # 붙여넣은 글 → 문장 (자막·메일·기사·영한 대역), 미리보기 편집 유지
+│   ├── scriptSync.ts          # 기기 간 대본 병합 (sys/scripts.json)
+│   ├── playlist.ts            # 영상·대본을 섞은 재생목록
+│   └── youtube.ts             # 링크 → id, 제목
+├── theme.ts                   # MUI 테마, 글자 크기 배율
 └── types/
     └── index.ts               # All type definitions
 scripts/
@@ -50,7 +62,7 @@ scripts/
 |------|--------|---------|
 | `/` | HomeScreen | Deck list, upload, review management |
 | `/learn-audio/:id` | AudioLearningScreen | Audio seek + word highlight (primary) |
-| `/learn/:id` | SentenceLearningScreen | Text-based learning (legacy) |
+| `/learn/:id` | SentenceLearningScreen | 대본 학습 (`?sentence=`, `?sentences=`, `?playlist=`) |
 | `/edit-timestamps/:id` | TimestampEditorScreen | Sentence boundary editor |
 | `/saved` | SavedSentencesScreen | Saved sentences review |
 
@@ -74,7 +86,8 @@ scripts/
 
 [Save]
   User edits (hidden, review interval, memo, etc.) → dirty mark in store
-  Explicit Save button → saveDirtyArticles() → Drive JSON + index.json update
+  자동 저장: 편집 1초 뒤(탭을 숨길 때는 즉시) saveDirtyArticles({ auto: true }) → Drive JSON + index.json
+  삭제만 확정 절차: 홈의 "N개 삭제 확정" → saveDirtyArticles()
 ```
 
 ## Key Types (CQRS-lite Discriminated Union)
@@ -113,7 +126,8 @@ Single file: `src/stores/appStore.ts`
 - OAuth state: `accessToken`, `isAuthenticated`, `needsReAuth`
 - Dirty tracking: `dirtyAudioIds: Set<string>`, `pendingDeleteIds: Set<string>`
 - Clean snapshots: `cleanAudioIntervals: Map<string, number>` for dirty comparison via `snapshotArticle()`
-- Actions: `loadAudioArticles`, `loadFullArticle`, `saveAudioArticle`, `saveDirtyArticles`, `markReviewDone`, `cycleReviewInterval`, etc.
+- Actions: `loadAudioArticles`, `loadFullArticle`, `saveAudioArticle`, `saveDirtyArticles`, `patchArticleSummary`, `syncScripts`, `markReviewDone`, `cycleReviewInterval`, etc.
+- index.json·playlists.json의 읽기와 쓰기는 모두 `enqueueIndexWrite` 큐를 거친다 — 큐 밖에서 읽으면 방금 저장 중인 학습 위치를 옛 목록으로 덮는다
 
 **useLearningStore** (screen-local):
 - `currentIndex`, `isCumulative`, `windowSize`
@@ -150,23 +164,33 @@ Primary study screen (`/learn-audio/:id`). Plays MP3 (WebAudio) or YouTube IFram
 
 **Keyboard** (letter 키는 `e.code`):
 - `↓` 누적/단일 토글 · `←` 1탭 처음부터 / 더블탭(350ms) 이전 · `→` 다음 · `Space` 재생/정지
-- `S`(KeyS) 문장 저장 · `Y`(KeyY) YouTube/MP3 토글 · `↑` 미사용
+- `S`(KeyS) 문장 저장 · `B`(KeyB) 글자 가리기 · `Y`(KeyY) YouTube/MP3 토글 · `↑`/`R` 처음부터
 
 **Progress bar**: 클릭 → 해당 위치 문장으로 이동 (`handleProgressJump`: 재생 정지 + 커서 이동, 숨김 문장은 가장 가까운 표시 문장으로, YouTube 모드는 영상 seek + pause).
 
 **Resume & edit persistence** — 두 종류를 분리 (`plainOpenRef`로 remap 모드=저장덱/subdeck 제외):
 - *자동 편집* (current index → `lastIndex`): **dirty/Save 버튼과 무관** (`snapshotArticle`에서 제외). 홈이동/아티클전환/언마운트 시 `persistLastIndex`가 `index.json`에 이 아티클 `lastIndex`만 surgical write(조용히, 경고 없음). 앱 종료/백그라운드는 `visibilitychange(hidden)`/`pagehide` best-effort (하드 종료 시 async 미완 가능).
-- *의도적 편집* (hidden, save): dirty 추적 → **Save 버튼으로만** Drive 반영. 저장 안 하고 홈 이동 시 경고 다이얼로그 → 확정 시 `discardArticleEdits`(dirty 즉시 해제 + Drive 재로드로 in-memory 편집 되돌림, 커서는 유지). 앱 종료 시 `beforeunload` 네이티브 경고.
+- *의도적 편집* (hidden, 문장 저장, 복습 주기, 재생목록): dirty 추적 → 자동 저장. 저장 실패 시 홈에 "다시 저장". 저장 안 된 편집이 있으면 `beforeunload` 경고.
+- 새로고침 직전 위치는 `sessionStorage pos:<id>`가 우선.
+- 문장 일부만 여는 모드(`sentences=`, `start/end`)에서 고친 내용은 `toRealIndex`로 전체 문장에 반영한다 — 일부만 저장하면 원본이 잘린다.
 
-**Blind mode**: 재생 중 active word 외 모든 단어 blur.
+**Blind mode**: 모든 단어를 가리고, 읽는 자리는 배경색으로만 표시.
 
-**최소 노출**: 설정 팝오버에서 켬 → 헤더·진행바·패드 숨김, 메인 박스 우측 상단 해제 버튼만 남음. 키보드 단축키 유지, 녹음 패널은 켜져 있으면 유지. `minimalMode` pref로 저장, 패드 표시 설정(`showControls`)과 별개.
+**버튼 숨기고 문장만 보기**: 헤더·진행바·패드를 숨기고 글자를 키움. "버튼 보이기"만 남음. 단축키·녹음 패널 유지. `minimalMode` pref, 패드 표시 설정(`showControls`)과 별개.
 
-**Hide toggle**: `hidden: true/false` on sentence → dirty → Save로 Drive 반영. Hidden list dialog로 view/unhide.
+**Hide toggle**: `hidden: true/false` on sentence → dirty → 자동 저장. Hidden list dialog로 view/unhide.
 
 **MediaSession** (`services/mediaSession.ts`): 잠금화면 미디어키 → 키보드와 동일 shared handler. 무음 `<audio>` 앵커로 세션 점유(Web Audio 단독은 잠금 위젯 안 뜸). ⚠️ Android 실측 미완.
 
-**YouTube** (article `source`에 URL 있을 때만): 헤더 toggle 버튼 · `react-youtube` IFrame · 100ms `getCurrentTime()` polling으로 문장/단어 sync · 문장/단어 클릭 `seekTo` · 헤더 OpenInNew로 외부 YouTube 앱 deep link (첫 문장 start 지점).
+**YouTube** (article `source`에 URL 있을 때만): 설정에서 toggle · `react-youtube` IFrame · 100ms `getCurrentTime()` polling으로 문장/단어 sync · 문장/단어 클릭 `seekTo` · 설정의 "유튜브에서 열기"로 외부 YouTube 앱 deep link (첫 문장 start 지점).
+
+## 대본 경로 (유튜브 영상 없이 글만)
+
+- 저장: IndexedDB `articles` + Drive `sys/scripts.json` 병합(`updatedAt` 최신 우선, 삭제 시각 기록). 로그인 없이도 이 기기에서 동작. 부분 수정은 `localDB.patchArticle`(여러 탭 안전).
+- `parseScript`는 `rows`(미리보기 줄)와 `sentences`를 돌려준다. **자동으로 뺀 줄은 `off: true`로 rows에 남겨 화면에 보여 준다** — 말없이 지우는 규칙을 추가하지 않는다. 예외는 시간 표시와 효과음 표시로, 제거했다는 문구만 띄운다.
+- 저장된 대본을 고칠 때(`editing`)는 어떤 줄도 자동으로 빼지 않는다.
+- 미리보기에서 손으로 고친 결과는 `rebaseRows`가 글이 바뀐 뒤에도 그대로인 줄에 다시 입힌다.
+- 수정 저장 시 저장 문장·건너뛰기·학습 위치는 `mapSentences`로 문장을 따라 옮긴다.
 
 ## Safety Notes for Modification
 

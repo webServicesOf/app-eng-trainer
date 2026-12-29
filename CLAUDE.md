@@ -6,7 +6,7 @@ Guidance for Claude Code (claude.ai/code) in this repo.
 
 ## Project Overview
 
-English shadowing trainer. Users upload MP3 + sentences.json (from yt2mp3 pipeline), study with word-level audio seek, review via spaced repetition. Google Drive is SSOT for all article data. Optional YouTube real-time sync for articles with source URLs.
+English shadowing trainer. Users upload MP3 + sentences.json (from yt2mp3 pipeline), study with word-level audio seek, review via spaced repetition. Users can also study pasted text (대본) without any audio file. Google Drive is SSOT for all article data. Optional YouTube real-time sync for articles with source URLs.
 
 ## Development Commands
 
@@ -27,7 +27,9 @@ npm run build
 | State, dirty tracking, Drive sync actions | `src/stores/appStore.ts` |
 | Drive CRUD + `index.json` manifest | `src/services/googleDriveService.ts` |
 | Audio playback (WebAudio seek) | `src/services/audioSeekService.ts` |
-| UI 전면 통일 계획 (theme.ts 도입, 착수 전) | `docs/handoff-ui.md` |
+| 대본 경로 (붙여넣기 → 문장, 미리보기) | `docs/ARCHITECTURE.md` → *대본 경로*, `src/utils/scriptParser.ts` |
+| UI 통일 남은 일 (theme.ts 적용됨) | `docs/handoff-ui.md` |
+| 유튜브 링크만으로 시간 정보 만들기 (제안, 미구현) | `docs/proposal-youtube-link-timing.md` |
 
 ## Code Modification Protocol
 
