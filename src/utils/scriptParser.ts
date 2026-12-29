@@ -11,7 +11,7 @@ export interface PreviewRow {
 }
 
 /** 줄 끝 하이픈에서 이은 낱말의 두 모양. kept = 하이픈을 남겼다 */
-export interface HyphenWord { hyphen: string; solid: string; kept: boolean }
+export interface HyphenWord { head: string; hyphen: string; solid: string; kept: boolean }
 
 export interface ParsedScript {
   rows: PreviewRow[];
@@ -217,7 +217,7 @@ const SUFFIX = /^(?:er|est|ern|ness|ing|ish|ly|al|ity|ment|tion|sion|able|ible|o
 // 하이픈 없이 한 낱말로 쓰는 앞토막: with-/in, birth-/day, some-/time
 const CLOSED_HEAD = /(?:^|\s)(?:with|some|any|every|birth|yester|sun|mon|tues|wednes|thurs|fri|satur|holi|life|home|through|over|under|be|al|un|web|week|day|cer|cap|moun|ob|cur|foun|main|re|cot|but|les|rea|sea|gar|hid|kit|chil|wo|hap|lis|sud|gol)-$/i;
 // 말이 끊긴 자리("I was going to- / and then")는 낱말을 자른 자리가 아니다
-const NEW_CLAUSE = /^(?:and|but|so|or|then|i|i'm|you|he|she|we|they|it|the|a|this|that|what|wait|no|yes|please|never|stop|don't|just|hey|oh|listen|let|let's|not|me|my|your|because|if|when|where|how|why)(?=[\s,.!?]|$)/i;
+const NEW_CLAUSE = /^(?:and|but|so|or|then|i|i'm|you|he|she|we|they|it|the|a|this|that|what|wait|no|yes|please|never|stop|don't|just|hey|oh|listen|let|let's|not|me|my|your|nobody|maybe|sorry|everybody|everyone|somebody|someone|nothing|thanks|there|here|now|well|because|if|when|where|how|why)(?=[\s,.!?]|$)/i;
 const ENDED_WORD = /(?:^|\s)(?:I|what|you|him|them|they|don't|didn't|can't|won't|please|wait|just|that|this|about|because|really)-$/i;
 const SPLIT_PAIR = /(?:^|\s)(?:al-so|(?:some|any|every|no|else)-(?:what|how|where|when))\b/i; // al-/so는 끊긴 말이 아니라 한 낱말
 // 홀로는 낱말이 아닌 앞토막
@@ -228,8 +228,8 @@ const TLD = /^\.?(?:com|org|net|edu|gov|kr|io|co|ai|app|uk|me|tv)\b/;
 const isUrlPiece = (t: string) => /^[^\s]*[@/][^\s]*|^[\w-]+\.[a-z]{2,}/i.test(t);
 // 양쪽이 모두 흔한 낱말이면 원래 하이픈을 쓰던 낱말로 본다(get-/together, much-/loved). 한 낱말로 굳은 짝은 뺀다
 const COMMON_HEADS = new Set('on get much well self long short high low old new full part real hard easy good best ever never open ice hand home blue red green black white dark light bright deep wide close near big small slow fast quick clean clear fresh free half mid one two three four five six seven eight nine ten first second third last next great little early late hot cold warm cool dry wet soft heavy strong sweet sour kind broken single double state world city family brother sister mother father time money work job book paper water sun rain wind snow fire air land sea tree sugar salt fat gluten milk meat health heart mind eye ear face hair head foot leg arm back front left right top bottom side middle user computer phone web data code test bug price cost risk award record prize peace love hate life death man woman child baby dog cat bird horse check sign log drop pick set follow break take make look build start stop run turn sit stand sing dance play show tell think read write eat drink sleep wake walk drive fly buy sell pay grown worn made done known seen'.split(' '));
-const COMMON_TAILS = new Set('loved together friendly based made making known paced year minute hour week month mile sized quality level specific related driven oriented call cold effective efficient minded headed handed haired eyed blown dried baked rich heavy saving consuming priced looking speaking working selling winning breaking changing building growing moving running lasting standing coming going paid used built needed awaited earned deserved kept lived educated dressed behaved done written spoken cooked cut grown fashioned term scale range distance depth round proof wide ready alone along down away style class cream fry clean key hot dark long high low deep fast slow hearted tempered sighted winded edged ended faced legged colored coloured flavored shaped rise front back side half part source end prem site premise'.split(' '));
-const SOLID_PAIRS = new Set('airproof backbreaking backdown backhanded backside birdcall bookmaking bookselling breakaway breakdown breakfast catcall easygoing everlasting fireproof fireside footback freestanding getaway haircut halfback handmade hardback headlong heartbreaking homemade homemaking homesite horseback landside latecoming legend lifelong lifesaving lightheaded lighthearted midrange moneysaving nearside nearsighted openhanded paperback papermaking peacemaking playback playmaking redheaded rainproof runaway runback seaside setback shortcoming shorthanded shortsighted showdown sidelong slowdown snowproof softhearted standalone sundown sunproof sunrise takeaway takedown timesaving topside turndown walkaway waterfront waterproof waterside website whiteback windproof workaway homecoming worldwide citywide kindhearted warmhearted coldhearted workaround turnaround'.split(' '));
+const COMMON_TAILS = new Set('only rate worth loved together friendly based made making known paced year minute hour week month mile sized quality level specific related driven oriented call cold effective efficient minded headed handed haired eyed blown dried baked rich heavy saving consuming priced looking speaking working selling winning breaking changing building growing moving running lasting standing coming going paid used built needed awaited earned deserved kept lived educated dressed behaved done written spoken cooked cut grown fashioned term scale range distance depth round proof wide ready alone along down away style class cream fry clean key hot dark long high low deep fast slow hearted tempered sighted winded edged ended faced legged colored coloured flavored shaped rise front back side half part source end prem site premise'.split(' '));
+const SOLID_PAIRS = new Set('weekend airport classroom bedroom upstairs downstairs something homework birthday newspaper railway airproof backbreaking backdown backhanded backside birdcall bookmaking bookselling breakaway breakdown breakfast catcall easygoing everlasting fireproof fireside footback freestanding getaway haircut halfback handmade hardback headlong heartbreaking homemade homemaking homesite horseback landside latecoming legend lifelong lifesaving lightheaded lighthearted midrange moneysaving nearside nearsighted openhanded paperback papermaking peacemaking playback playmaking redheaded rainproof runaway runback seaside setback shortcoming shorthanded shortsighted showdown sidelong slowdown snowproof softhearted standalone sundown sunproof sunrise takeaway takedown timesaving topside turndown walkaway waterfront waterproof waterside website whiteback windproof workaway homecoming worldwide citywide kindhearted warmhearted coldhearted workaround turnaround'.split(' '));
 /** 줄 끝에서 잘린 낱말을 이은 결과. 이을 자리가 아니면 null */
 function glueWord(prev: string, next: string, spoken: boolean): string | null {
   const word = next.split(/\s/)[0];
@@ -239,6 +239,8 @@ function glueWord(prev: string, next: string, spoken: boolean): string | null {
   if (echo && echo === word.toLowerCase().replace(/[^a-z]/g, '')) return null; // "you but- / but the line was dead"
   const pair = `${prev.split(/\s+/).pop()}${word}`;
   if (SPLIT_PAIR.test(pair)) return prev.slice(0, -1) + next;
+  if (/^to-(?:go|do)\b/i.test(pair)) return prev + next;
+  if (SOLID_PAIRS.has(pair.toLowerCase().replace(/[^a-z]/g, ''))) return prev.slice(0, -1) + next;
   if (NEW_CLAUSE.test(next) || ENDED_WORD.test(prev)) return null;
   if (isUrlPiece(word)) return prev + next;
   if (/-/.test(word)) return prev + next; // up-/to-date, black-/and-white
@@ -304,7 +306,7 @@ function glueLines(src: string[], isSubtitle: boolean, stripTimes: boolean, word
       const solid = head.slice(0, -1) + tail;
       const start = out[last].trimEnd().slice(0, -head.length);
       if (has(hyphen) !== has(solid)) joined = start + (has(hyphen) ? hyphen : solid) + next.slice(tail.length);
-      if (!words.some(w => w.hyphen === hyphen)) words.push({ hyphen, solid, kept: joined.startsWith(start + hyphen) });
+      if (!words.some(w => w.hyphen === hyphen)) words.push({ head, hyphen, solid, kept: joined.startsWith(start + hyphen) });
     }
     if (joined === null) { out.push(line); last = out.length - 1; } else out[last] = joined;
   });
@@ -312,22 +314,33 @@ function glueLines(src: string[], isSubtitle: boolean, stripTimes: boolean, word
 }
 
 const seconds = (l: string) => (l.match(/\d{1,2}(?::\d{2})+/)?.[0] || '').split(':').reduce((n, x) => n * 60 + Number(x), 0);
+/** 뒤에 말이 더 와야 하는 줄: "Doors open at" */
+const awaitsMore = (l = '') => NEVER_LAST.test(l.trim().split(/\s+/).pop() || '');
 /** 수업 시간표·일정(9:00, 10:30 …)인지. 자막은 0:00 근처에서 시작하거나 몇 초 간격이라 5분 단위로 떨어지지 않는다 */
 function isTimetable(src: string[]): boolean {
-  const stamps = src.filter(l => LEADING_TIME.test(l));
+  const stamps = src.filter((l, i) => LEADING_TIME.test(l) && !awaitsMore(src[i - 1]));
   if (stamps.some(l => /^\s*[[(]?\d{1,2}:\d{2}[:.,]\d/.test(l))) return false;
   const at = stamps.map(seconds);
+  if (!stamps.length) return true; // 모두 문장 속 시각
   return at[0] >= 60 && at.every((t, i) => t % 5 === 0 && t < 24 * 60 && (!i || Math.abs(t - at[i - 1]) >= 10));
 }
-/** 시간표에서 시각만 있는 줄을 다음 줄의 일정과 한 줄로 만든다 */
-function joinTimetable(src: string[]): string[] {
+const ITEM_TIME = /^\s*[[(]?\d{1,2}:\d{2}[\])]?(?:\s*(?:[-–—~]|to)\s*\d{1,2}:\d{2})?\s*(?:[-–—|:]\s+)?/;
+/** 시간표를 일정마다 한 줄로 정리한다. 문장 속에서 줄 앞에 온 시각("open at / 9:00")은 건드리지 않는다 */
+function layTimetable(src: string[], drop: boolean): string[] {
   const out: string[] = [];
+  const isTime = (l = '') => LEADING_TIME.test(l) && !l.replace(ITEM_TIME, '').trim();
   for (let i = 0; i < src.length; i++) {
-    const alone = LEADING_TIME.test(src[i]) && !src[i].replace(LEADING_TIME, '').trim();
-    const unfinished = NEVER_LAST.test((src[i - 1] || '').trim().split(/\s+/).pop() || '');
-    if (alone && !unfinished && /^\s*[A-Z]/.test(src[i + 1] || '')) { out.push('', `${src[i].trim()} ${src[i + 1].trim()}`, ''); i++; }
-    else if (!alone && LEADING_TIME.test(src[i]) && /^\s*[A-Z]/.test(src[i].replace(LEADING_TIME, ''))) out.push('', src[i], '');
-    else out.push(src[i]);
+    const [line, next = ''] = [src[i], src[i + 1]];
+    if (!LEADING_TIME.test(line) || awaitsMore(src[i - 1])) { out.push(line); continue; }
+    const alone = isTime(line);
+    const joined = alone && next.trim() && !LEADING_TIME.test(next) && (/^\s*["'“‘(]?[A-Z]/.test(next) || !(src[i - 1] || '').trim() || isTime(src[i - 2]));
+    if (alone ? !joined : !/^["'“‘(]?[A-Za-z0-9]/.test(line.replace(ITEM_TIME, ''))) { out.push(line); continue; }
+    const text = joined ? `${line.trim()} ${next.trim()}` : line;
+    out.push('', drop ? text.replace(ITEM_TIME, '') : text);
+    if (joined) i++;
+    // 일정이 다음 줄로 이어지지 않으면 거기서 끊는다
+    const after = src[i + 1] || '';
+    if (/^\s*["'“‘(]?[A-Z0-9]/.test(after) && !awaitsMore(text) && !/[-–—,]$/.test(text.trim())) out.push('');
   }
   return out;
 }
@@ -341,7 +354,7 @@ function keepSpokenTimes(src: string[]): string[] {
     if (!LEADING_TIME.test(l)) { stamped = false; return l; }
     // 시각만 있는 줄("7:30")도 앞뒤 시간 표시 사이에 들지 않으면 대사다
     const next = src[i + 1] || '';
-    const spokenTime = stamped && (!alone(l) || ((!next || alone(next)) && (seconds(l) < seconds(src[i - 1]) || (!!next && seconds(l) > seconds(next)))));
+    const spokenTime = !alone(l) || (stamped && ((!next || alone(next)) && (seconds(l) < seconds(src[i - 1]) || (!!next && seconds(l) > seconds(next)))));
     stamped = alone(l) && !spokenTime;
     return spokenTime ? KEEP + l : l;
   });
@@ -353,15 +366,20 @@ interface ParseOptions { editing?: boolean; speakers?: string[]; times?: 'keep' 
 /** 붙여넣은 대본(일반 글·유튜브 스크립트·SRT/VTT·영한 대역)을 학습 문장으로 바꾼다. */
 export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = false, speakers = [], times }: ParseOptions = {}): ParsedScript {
   const pasted = raw.replace(/\r\n?/g, '\n').replace(/[\u200b\ufeff]/g, '').replace(/\u00a0/g, ' ').split('\n');
+  // [00:12.40] 꼴 시간이 붙은 가사는 한 줄이 한 마디다
+  const isLyrics = !editing && pasted.filter(l => /^\s*\[\d{1,2}:\d{2}[.:]\d{2,3}\]/.test(l)).length >= Math.max(3, pasted.filter(l => l.trim()).length * 0.5);
+  const byLine = mode === 'line' || isLyrics;
   const isSubtitle = !editing && pasted.some(l => CUE_TIMING.test(l));
   const filled = pasted.filter(l => l.trim()).length;
   // "7:30 is too early." 같은 문장을 지키기 위해, 시간으로 시작하는 줄이 2개 이상일 때만 시간 표시로 본다
   const timedLines = pasted.filter(l => LEADING_TIME.test(l)).length;
   const timed = !editing && !isSubtitle && timedLines >= 2 && timedLines >= filled * 0.2;
-  const stripTimes = timed && (times ? times === 'strip' : !isTimetable(pasted));
+  const isTable = timed && (isTimetable(pasted) || times === 'keep');
+  const stripTimes = timed && !isTable; // 자막의 시간 표시
   const spoken = isSubtitle || stripTimes; // 자막은 줄이 말 중간에서 끊긴다
   const hyphenated: HyphenWord[] = [];
-  const src = timed && !stripTimes ? joinTimetable(pasted) : editing || mode === 'line' ? pasted : glueLines(stripTimes ? keepSpokenTimes(pasted) : pasted, isSubtitle, stripTimes, hyphenated);
+  const laid = isTable ? layTimetable(pasted, times === 'strip') : stripTimes ? keepSpokenTimes(pasted) : pasted;
+  const src = editing || byLine ? laid : glueLines(laid, isSubtitle, stripTimes, hyphenated);
   const headerLines = src.filter(l => EMAIL_HEADER.test(l.replace(/^[>\s]+/, ''))).length;
   const pagePrefixes = src.filter(l => PAGE_PREFIX.test(l.trim())).length;
   const speakerOf = (l: string) => {
@@ -489,7 +507,7 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
       // 줄을 나눠 적은 목록·공지·가사: 말 중간에서 끊긴 줄이 드물다
       || (!spoken && english.filter(l => NEVER_LAST.test(l.text.split(/\s+/).pop() || '')).length <= english.length * 0.2));
   const looksLikeVerse = !spoken && blankBreaks >= 1 && english.length >= 4 && average <= 9;
-  const oneLineOneSentence = mode === 'line' || (unpunctuated && (linesLookWhole || looksLikeVerse));
+  const oneLineOneSentence = byLine || (unpunctuated && (linesLookWhole || looksLikeVerse));
   const separateLines = english.length >= 4 && english.filter(l => /^["'“‘(]?[A-Z0-9]/.test(l.text)).length >= english.length * 0.9; // 접힌 산문이라면 소문자로 시작하는 줄이 섞인다
   const widest = Math.max(0, ...english.map(l => l.text.length));
   // 줄바꿈이 일부러 한 것인지 폭 때문에 접힌 것인지는 줄마다 따진다
@@ -534,6 +552,7 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
   const continues = (prev: string, line: Line) => {
     const next = line.text;
     if (!spoken && /^(?:Dear|Hi|Hello)\s[\w .'’]{1,30},$/.test(prev) && /^[A-Z]/.test(next)) return false; // 메일 인사말
+    if (!spoken && /^(?:thanks|many thanks|best|best wishes|(?:kind|best|warm)?\s?regards|sincerely|cheers|love|yours)(?: truly| sincerely)?,$/i.test(prev) && /^[A-Z]/.test(next) && wordsOf(next).length <= 4) return false; // 메일 서명
     if (count(prev, /["“”]/g) % 2 === 1) return true;
     const last = prev.split(/\s+/).pop() || '';
     if (endsSentence(prev)) {
@@ -614,9 +633,9 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
   return {
     rows,
     sentences: toSentences(rows),
-    timestampsRemoved: spoken,
+    timestampsRemoved: spoken || (isTable && times === 'strip'),
     translations: drafts.filter(d => d.memo).length,
-    timed,
+    timed: timed && pasted.some((l, i) => LEADING_TIME.test(l) && !awaitsMore(pasted[i - 1])), // 접혀서 줄 앞에 온 시각뿐이면 뺄 시간이 아니다
     noiseRemoved,
     hyphenated,
     noPunctuation: unpunctuated && !oneLineOneSentence && drafts.length > 1,
@@ -627,16 +646,21 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
 const isTranslation = (r: PreviewRow, rows: PreviewRow[]) => isKorean(r.text) && rows.some(x => !isKorean(x.text));
 const joinBreaks = (rows: PreviewRow[]): number[] | undefined => {
   let at = 0;
+  let before = '';
   const all = rows.filter(r => !isTranslation(r, rows)).flatMap(r => {
+    if (before && glue(before, r.text, false) !== null) at--;
+    before = r.text;
     const own = (r.breaks || []).map(b => b + at);
     at += wordsOf(r.text).length;
     return own;
   });
   return all.length ? all : undefined;
 };
+// 줄바꿈 자리가 어긋나지 않게, 하이픈에서 잘린 낱말을 이으면 낱말 수가 줄어드는 만큼 breaks도 joinBreaks에서 맞춘다
+const joinText = (texts: string[]) => texts.reduce((all, t) => glue(all, t, false) ?? `${all} ${t}`);
 const joinRows = (rows: PreviewRow[]): PreviewRow => (rows.length === 1 ? rows[0] : {
   ...rows[0],
-  text: rows.filter(r => !isTranslation(r, rows)).map(r => r.text).join(' '),
+  text: joinText(rows.filter(r => !isTranslation(r, rows)).map(r => r.text)),
   memo: rows.map(r => (isTranslation(r, rows) ? r.text.replace(ARROW_HEAD, '') : r.memo)).filter(Boolean).join(' ') || undefined,
   from: [rows[0].from![0], rows[rows.length - 1].from![1]],
   breaks: joinBreaks(rows),
@@ -657,7 +681,7 @@ export function splitRow(input: PreviewRow[], i: number, word: number): PreviewR
   const row = rows[i];
   let pieces: PreviewRow[] | null = null;
   for (let k = 1, seen = 0; row.parts && k < row.parts.length; k++) {
-    if (!isTranslation(row.parts[k - 1], row.parts)) seen += wordsOf(row.parts[k - 1].text).length;
+    if (!isTranslation(row.parts[k - 1], row.parts)) seen = wordsOf(joinText(row.parts.slice(0, k).filter(p => !isTranslation(p, row.parts!)).map(p => p.text))).length;
     if (seen === word) pieces = [joinRows(row.parts.slice(0, k)), joinRows(row.parts.slice(k))];
   }
   if (!pieces) {
@@ -677,6 +701,9 @@ export function splitRow(input: PreviewRow[], i: number, word: number): PreviewR
 export function splitAtBreaks(input: PreviewRow[], i: number): PreviewRow[] {
   return [...(input[i].breaks || [])].sort((a, b) => b - a).reduce((rows, word) => splitRow(rows, i, word), input);
 }
+
+/** 줄 앞 시간을 넣고 뺀 선택이 어느 글의 것인지 알아보는 열쇠 */
+export const timeKey = (text: string) => text.split('\n').filter(l => LEADING_TIME.test(l)).slice(0, 2).join('|');
 
 /** 글을 고쳐 미리보기가 새로 만들어졌을 때, 손으로 나누고 합치고 뺀 것을 그대로인 줄에 다시 입힌다. lost = 옮기지 못한 곳 수 */
 export function rebaseRows(before: PreviewRow[], edited: PreviewRow[], after: PreviewRow[]): { rows: PreviewRow[]; lost: number } {
@@ -710,10 +737,22 @@ export function rebaseRows(before: PreviewRow[], edited: PreviewRow[], after: Pr
   return { rows: replaced.size ? after.flatMap((r, i) => replaced.get(i) ?? [{ ...r, from: [i, i] as [number, number] }]) : after, lost };
 }
 
-/** 이은 낱말의 모양을 미리보기 전체에서 바꾼다 (icecream ↔ ice-cream) */
+export type WordForm = 'solid' | 'hyphen' | 'apart';
+export const wordAs = (w: HyphenWord, form: WordForm) => (form === 'solid' ? w.solid : form === 'hyphen' ? w.hyphen : `${w.head} ${w.hyphen.slice(w.head.length)}`);
+/** 이은 낱말의 모양을 미리보기 전체에서 바꾼다 (icecream ↔ ice-cream ↔ ice- cream). 줄바꿈 자리는 낱말 수에 맞춰 옮긴다 */
 export function swapWord(rows: PreviewRow[], from: string, to: string): PreviewRow[] {
   const word = new RegExp(`(^|[^A-Za-z'’-])${from}(?![A-Za-z-])`, 'g');
-  return rows.map(r => ({ ...r, text: r.text.replace(word, (_, before) => before + to), ...(r.parts ? { parts: swapWord(r.parts, from, to) } : {}) }));
+  const MARK = '\u0001';
+  return rows.map(r => {
+    const marked = r.breaks ? wordsOf(r.text).map((w, i) => (r.breaks!.includes(i) ? MARK + w : w)).join(' ') : r.text;
+    const words = marked.replace(word, (_, before) => before + to).split(' ');
+    return {
+      ...r,
+      text: words.join(' ').split(MARK).join(''),
+      ...(r.breaks ? { breaks: words.map((w, i) => (w.startsWith(MARK) ? i : -1)).filter(i => i > 0) } : {}),
+      ...(r.parts ? { parts: swapWord(r.parts, from, to) } : {}),
+    };
+  });
 }
 
 /** 아직 이어 붙어 있는 줄바꿈 수 */

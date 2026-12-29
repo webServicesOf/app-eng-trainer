@@ -1,4 +1,4 @@
-import { countJoins, parseScript, splitAtBreaks, mapSentences, splitSentences, suggestTitle, toEditableText, mergeRows, rebaseRows, splitRow, swapWord } from './scriptParser';
+import { countJoins, parseScript, splitAtBreaks, mapSentences, splitSentences, suggestTitle, toEditableText, mergeRows, rebaseRows, splitRow, swapWord, timeKey } from './scriptParser';
 
 const texts = (raw: string, mode?: 'auto' | 'line') => parseScript(raw, mode).sentences.map(s => s.text);
 
@@ -232,7 +232,7 @@ test('일부러 줄을 바꾼 가사와 문자 메시지', () => {
   expect(texts('hey hey we\'re not done yet\n(not done yet)\n\nthe city\'s loud but i\'m louder\nooh-ooh, ooh-ooh\n1, 2, 3, go!\ni said "stay" you said "maybe"\nfade out'))
     .toEqual(["hey hey we're not done yet", '(not done yet)', "the city's loud but i'm louder", 'ooh-ooh, ooh-ooh', '1, 2, 3, go!', 'i said "stay" you said "maybe"', 'fade out']);
   expect(texts("Hi! Thanks for your message.\nWe open at 9:00 and close at 6:30 on weekdays\nSunday hours: 10:00 - 4:00\nNote: we are closed on public holidays.\n2 for $5 this week only!!\nyour cake will be ready by 3 pm tomorrow 🎂\nCall us at 010-1234-5678 if anything changes\nBest,\nMin's Bakery"))
-    .toEqual(['Hi!', 'Thanks for your message.', 'We open at 9:00 and close at 6:30 on weekdays', 'Sunday hours: 10:00 - 4:00', 'Note: we are closed on public holidays.', '2 for $5 this week only!!', 'your cake will be ready by 3 pm tomorrow 🎂', 'Call us at 010-1234-5678 if anything changes', "Best, Min's Bakery"]);
+    .toEqual(['Hi!', 'Thanks for your message.', 'We open at 9:00 and close at 6:30 on weekdays', 'Sunday hours: 10:00 - 4:00', 'Note: we are closed on public holidays.', '2 for $5 this week only!!', 'your cake will be ready by 3 pm tomorrow 🎂', 'Call us at 010-1234-5678 if anything changes', 'Best,', "Min's Bakery"]);
   // 폭에 맞춰 접힌 글은 그대로 잇는다
   expect(texts('The big brown\ndog ran up the\nhill and sat down.\nLily saw the\nred ball by\nthe old tree.')).toEqual(['The big brown dog ran up the hill and sat down.', 'Lily saw the red ball by the old tree.']);
   expect(texts('The new ferry line that opened\nlast week carried more people\nthan the city had expected, and\nmany riders said they waited an\nhour. City staff promised extra\nboats before summer.')).toHaveLength(2);
@@ -383,7 +383,7 @@ test('줄 끝 하이픈은 지우고, 하이픈을 쓰는 낱말은 남긴다', 
   ['after-noon', 'sub-marine', 'sav-ings', 're-turn', 'de-velopment', 'Grand-pa', 'dead-line', 'with-in', 'com-puters', 'on-line', 'birth-day', 'part-ner', 'high-er'].forEach(w => expect(join(w)).toBe(w.replace('-', '')));
   ['well-known', 'long-term', 'user-friendly', 'gluten-free', 'check-in', 'e-mail', 'part-time', 'ice-cold', 'on-call', 'up-to-date', 'oh-oh', 'T-shirt', 'twenty-five', 'mid-January'].forEach(w => expect(join(w)).toBe(w));
   expect(shown('I was going to-\nand then he left.')).toEqual(['I was going to- and then he left.']);
-  expect(parseScript('One windy after-\nnoon, he left.').hyphenated).toEqual([{ hyphen: 'after-noon', solid: 'afternoon', kept: false }]);
+  expect(parseScript('One windy after-\nnoon, he left.').hyphenated).toEqual([{ head: 'after-', hyphen: 'after-noon', solid: 'afternoon', kept: false }]);
 });
 
 test('주소와 줄임말 뒤의 숫자를 바꾸거나 지우지 않는다', () => {
@@ -446,4 +446,26 @@ test('흔한 낱말끼리는 하이픈을 남기고, 한 줄에 한 문장에서
   expect(shown('i tried to call you but-\nbut the line was dead')).toEqual(['i tried to call you but-', 'but the line was dead']);
   expect(parseScript('one infor-\nmation two', 'line').rows.map(r => r.text)).toEqual(['one infor-', 'mation two']);
   expect(shown('See README.\nmd and class.sunny\n.com today.')).toEqual(['See README.md and class.sunny.com today.']);
+});
+
+test('시간표가 섞인 글에서도 낱말을 잇고 일정을 나눈다', () => {
+  const items = ['9:00 Warm-up questions', '10:30 Role play at the airport', '11:45 Wrap-up and homework'];
+  const squash = (x: string) => x.replace(/\s/g, '');
+  samples.forEach(sample => [18, 24, 33, 47, 60, 68, 80].forEach(width => [items.join('\n'), items.map(x => x.replace(' ', '\n')).join('\n')].forEach(table => {
+    const { rows } = parseScript(`Class news\n${table}\n\n${wrapText(sample, width)}`);
+    expect(rows.filter(r => r.off)).toEqual([]);
+    expect(squash(rows.map(r => (r.speaker ? `${r.speaker}:` : '') + r.text).join(''))).toBe(squash(`Class news${items.join('')}${sample}`));
+  })));
+  const plan = '9:00 - 9:20 Small talk about your week-\nend\n9:20 - 9:50 Role play: at the air-\nport';
+  expect(shown(plan)).toEqual(['9:00 - 9:20 Small talk about your weekend', '9:20 - 9:50 Role play: at the airport']);
+  expect(parseScript(plan, 'auto', { times: 'strip' }).rows.map(r => r.text)).toEqual(['Small talk about your weekend', 'Role play: at the airport']);
+  expect(shown('0:00\nso we\n0:03\n6:00 head home\n0:06\nand sleep').join(' ')).toBe('so we 6:00 head home and sleep');
+  expect(timeKey('9:00 A\n10:30 B')).not.toBe(timeKey('7:00 A\n8:30 B'));
+});
+
+test('하이픈에서 잘린 문장을 합치고, 낱말을 띄어 쓰게 바꿔도 줄바꿈 자리가 맞는다', () => {
+  const merged = mergeRows([{ text: 'about your week-' }, { text: 'end was fun and good', breaks: [2] }], 0, 1);
+  expect(merged[0]).toMatchObject({ text: 'about your weekend was fun and good', breaks: [4] });
+  expect(splitAtBreaks(merged, 0).map(r => r.text)).toEqual(['about your weekend was', 'fun and good']);
+  expect(swapWord([{ text: 'the meetingnobody noticed it', breaks: [2] }], 'meetingnobody', 'meeting- nobody')[0]).toMatchObject({ text: 'the meeting- nobody noticed it', breaks: [3] });
 });

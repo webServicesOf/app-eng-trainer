@@ -4,7 +4,7 @@ import {
   ToggleButtonGroup, Typography, useMediaQuery, useTheme,
 } from '@mui/material';
 import { Article } from '../types';
-import { countJoins, HyphenWord, mapSentences, mergeRows, parseScript, PreviewRow, rebaseRows, splitAtBreaks, splitRow, SplitMode, suggestTitle, swapWord, toEditableText, toSentences } from '../utils/scriptParser';
+import { countJoins, HyphenWord, mapSentences, mergeRows, parseScript, PreviewRow, rebaseRows, splitAtBreaks, splitRow, SplitMode, suggestTitle, swapWord, timeKey, toEditableText, toSentences, wordAs, WordForm } from '../utils/scriptParser';
 import { localDB } from '../services/database';
 import { newScriptId } from '../utils/scriptSync';
 import { youtubeId, youtubeTitle } from '../utils/youtube';
@@ -27,7 +27,10 @@ interface Props {
 }
 
 // 뒤로가기·새로고침으로 창이 닫혀도 쓰던 글을 잃지 않게 이 기기에 둔다
-interface Draft { text: string; title: string; mode: SplitMode; source: string; rows?: PreviewRow[]; flips?: string[]; times?: 'keep' | 'strip' }
+interface TimeChoice { pick: 'keep' | 'strip'; key: string } // key = 어느 글에서 고른 것인지
+const NEXT_FORM: Record<WordForm, WordForm> = { solid: 'hyphen', hyphen: 'apart', apart: 'solid' };
+const defaultForm = (w: HyphenWord): WordForm => (w.kept ? 'hyphen' : 'solid');
+interface Draft { text: string; title: string; mode: SplitMode; source: string; rows?: PreviewRow[]; flips?: Record<string, WordForm>; times?: TimeChoice }
 const draftKey = (a?: Article | null) => `scriptDraft:${a?.id || 'new'}`;
 const readDraft = (a?: Article | null): Draft | null => { try { return JSON.parse(localStorage.getItem(draftKey(a)) || 'null'); } catch { return null; } };
 /** 제목을 직접 정하지 않아 첫 문장에서 따온 경우 */
@@ -42,8 +45,8 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
   const [error, setError] = useState('');
   const [source, setSource] = useState('');
   const [edits, setEdits] = useState<Partial<Record<SplitMode, { base: PreviewRow[]; rows: PreviewRow[] }>>>({}); // 미리보기에서 직접 고친 결과 (나누는 기준마다 따로)
-  const [flips, setFlips] = useState<string[]>([]); // 줄 끝 하이픈에서 이은 낱말 중 모양을 바꾼 것
-  const [times, setTimes] = useState<'keep' | 'strip' | undefined>(); // 줄 앞의 시간을 넣을지 직접 고른 경우
+  const [flips, setFlips] = useState<Record<string, WordForm>>({}); // 줄 끝 하이픈에서 이은 낱말 중 모양을 바꾼 것
+  const [timeChoice, setTimeChoice] = useState<TimeChoice | undefined>(); // 줄 앞의 시간을 넣을지 직접 고른 경우
   const [allWords, setAllWords] = useState(false); // 이은 낱말을 모두 펼쳐 보기
   const [onlyOff, setOnlyOff] = useState(false); // 뺀 줄만 모아 보기
   const listRef = useRef<HTMLUListElement>(null);
@@ -71,8 +74,8 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
     setMode(draft?.mode ?? (article ? 'line' : 'auto'));
     setSource(initialSource || draft?.source || article?.source || '');
     setEdits({});
-    setFlips(draft?.flips || []);
-    setTimes(draft?.times);
+    setFlips(draft?.flips || {});
+    setTimeChoice(draft?.times);
     setAllWords(false);
     setSelected(-1);
     setOnlyOff(false);
@@ -81,12 +84,12 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, article?.id, initialSource]);
 
+  const times = timeChoice?.key === timeKey(text) ? timeChoice.pick : undefined;
   const parsed = useMemo(
     () => {
       const p = parseScript(text, mode, { times, editing: !!article && mode === 'line', speakers: article?.sentences.map(s => s.speaker || '').filter(Boolean) });
-      const hyphenated = p.hyphenated.map(w => (flips.includes(w.hyphen) ? { ...w, kept: !w.kept } : w));
-      const rows = hyphenated.reduce((rs, w) => (flips.includes(w.hyphen) ? (w.kept ? swapWord(rs, w.solid, w.hyphen) : swapWord(rs, w.hyphen, w.solid)) : rs), p.rows);
-      return { ...p, hyphenated, rows };
+      const rows = p.hyphenated.reduce((rs, w) => (flips[w.hyphen] ? swapWord(rs, wordAs(w, defaultForm(w)), wordAs(w, flips[w.hyphen])) : rs), p.rows);
+      return { ...p, rows };
     },
     [text, mode, article, flips, times],
   );
@@ -121,11 +124,12 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
   const joins = countJoins(rows);
   const offCount = rows.filter(r => r.off).length;
   const setRows = (next: PreviewRow[]) => { setEdits(prev => ({ ...prev, [mode]: { base, rows: next } })); setSplitting(false); };
+  const formOf = (w: HyphenWord) => flips[w.hyphen] || defaultForm(w);
   const flipWord = (w: HyphenWord) => {
-    const [from, to] = w.kept ? [w.hyphen, w.solid] : [w.solid, w.hyphen];
+    const [from, to] = [wordAs(w, formOf(w)), wordAs(w, NEXT_FORM[formOf(w)])];
     // 손으로 나누고 합친 것도 그대로 이어지게 함께 바꾼다
     setEdits(prev => Object.fromEntries(Object.entries(prev).map(([k, e]) => [k, e && { base: swapWord(e.base, from, to), rows: swapWord(e.rows, from, to) }])));
-    setFlips(prev => (prev.includes(w.hyphen) ? prev.filter(x => x !== w.hyphen) : [...prev, w.hyphen]));
+    setFlips(prev => ({ ...prev, [w.hyphen]: NEXT_FORM[formOf(w)] }));
   };
   const toggleRow = (i: number) => setRows(rows.map((r, k) => (k === i ? { ...r, off: !r.off } : r)));
   const previousOn = (i: number) => { let k = i - 1; while (k >= 0 && rows[k].off) k--; return k; };
@@ -169,8 +173,8 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
   useEffect(() => { if (!offCount) setOnlyOff(false); }, [offCount]); // 뺀 줄이 없어지면 모아 보기도 끝낸다
   useEffect(() => {
     if (!open) return;
-    if (text !== original || title !== originalTitle || edited) localStorage.setItem(draftKey(article), JSON.stringify({ text, title, mode, source, rows: edited ? rows : undefined, flips, times }));
-  }, [open, text, title, mode, source, article, original, originalTitle, edited, rows, flips, times]);
+    if (text !== original || title !== originalTitle || edited) localStorage.setItem(draftKey(article), JSON.stringify({ text, title, mode, source, rows: edited ? rows : undefined, flips, times: timeChoice }));
+  }, [open, text, title, mode, source, article, original, originalTitle, edited, rows, flips, timeChoice]);
   useEffect(() => {
     if (!open || !dirty) return;
     const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
@@ -193,8 +197,8 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
     setError('');
     setText(content);
     setEdits({});
-    setFlips([]);
-    setTimes(undefined);
+    setFlips({});
+    setTimeChoice(undefined);
     setMode('auto');
     if (!title.trim()) setTitle(file.name.replace(/\.[^.]+$/, ''));
   };
@@ -306,7 +310,7 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
                   {!untouched && parsed.timestampsRemoved && ' · 시간 표시 제거'}
                   {!untouched && parsed.noiseRemoved && ' · 효과음 표시 제거'}
                 </Typography>
-                {!untouched && parsed.timed && <Button size="small" sx={{ mr: 'auto' }} onClick={() => setTimes(parsed.timestampsRemoved ? 'keep' : 'strip')}>{parsed.timestampsRemoved ? '시간 넣기' : '줄 앞 시간 빼기'}</Button>}
+                {!untouched && parsed.timed && <Button size="small" sx={{ mr: 'auto' }} onClick={() => setTimeChoice({ pick: parsed.timestampsRemoved ? 'keep' : 'strip', key: timeKey(text) })}>{parsed.timestampsRemoved ? '시간 넣기' : '줄 앞 시간 빼기'}</Button>}
                 {offCount > 0 && <Button size="small" sx={{ mr: 'auto' }} aria-pressed={onlyOff} onClick={() => setOnlyOff(v => !v)}>{onlyOff ? '전체 보기' : `뺀 줄 ${offCount}개 보기`}</Button>}
                 <ToggleButtonGroup size="small" exclusive value={mode} onChange={(_, v) => v && setMode(v)} aria-label="문장 나누는 기준">
                   <ToggleButton value="auto">자동으로 나누기</ToggleButton>
@@ -321,10 +325,10 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
               </Typography>
               {!untouched && parsed.hyphenated.length > 0 && (
                 <Box role="group" aria-label="줄 끝에서 이은 낱말" sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 0.5, mb: 0.5 }}>
-                  <Typography variant="caption" color="text.secondary">줄 끝에서 이은 낱말 (누르면 하이픈을 넣거나 뺍니다)</Typography>
+                  <Typography variant="caption" color="text.secondary">줄 끝에서 이은 낱말 (누르면 붙이기·하이픈·띄어 쓰기로 바뀝니다)</Typography>
                   {(allWords ? parsed.hyphenated : parsed.hyphenated.slice(0, 4)).map((w, k) => (
-                    <Button key={w.hyphen} size="small" variant="outlined" color={flips.includes(w.hyphen) ? 'primary' : 'inherit'} autoFocus={allWords && k === 4} onClick={() => flipWord(w)} sx={{ textTransform: 'none', py: 0, minWidth: 0, minHeight: 32 }} aria-label={`${w.kept ? w.hyphen : w.solid}, ${w.kept ? `하이픈 빼기: ${w.solid}` : `하이픈 넣기: ${w.hyphen}`}${flips.includes(w.hyphen) ? ', 바꾼 낱말' : ''}`}>
-                      {w.kept ? w.hyphen : w.solid}{flips.includes(w.hyphen) && ' (바꿈)'}
+                    <Button key={w.hyphen} size="small" variant="outlined" color={formOf(w) === defaultForm(w) ? 'inherit' : 'primary'} autoFocus={allWords && k === 4} onClick={() => flipWord(w)} sx={{ textTransform: 'none', py: 0, minWidth: 0, minHeight: 32 }} aria-label={`${wordAs(w, formOf(w))}, 누르면 ${wordAs(w, NEXT_FORM[formOf(w)])}${formOf(w) === defaultForm(w) ? '' : ', 바꾼 낱말'}`}>
+                      {wordAs(w, formOf(w))}{formOf(w) !== defaultForm(w) && ' (바꿈)'}
                     </Button>
                   ))}
                   {!allWords && parsed.hyphenated.length > 4 && <Button size="small" onClick={() => setAllWords(true)}>외 {parsed.hyphenated.length - 4}개 보기</Button>}
