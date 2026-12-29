@@ -21,6 +21,7 @@ const theme = createTheme({
     h4: { fontWeight: 700 },
     h5: { fontWeight: 700 },
     h6: { fontWeight: 700 },
+    caption: { fontSize: '0.8125rem' },
     button: { textTransform: 'none', fontWeight: 600 },
   },
   components: {
@@ -30,5 +31,9 @@ const theme = createTheme({
     MuiTooltip: { defaultProps: { arrow: true, enterTouchDelay: 400 } },
   },
 });
+
+/** 글자 크기 — rem 기준이라 앱 전체가 함께 커진다 */
+export const TEXT_SCALES = [{ value: 1, label: '보통' }, { value: 1.2, label: '크게' }, { value: 1.4, label: '아주 크게' }];
+export const applyTextScale = (scale: number) => { document.documentElement.style.fontSize = `${scale * 100}%`; };
 
 export default theme;

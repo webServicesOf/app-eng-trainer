@@ -39,6 +39,7 @@ interface AppStore extends AppState {
   // Dirty tracking — IDs of articles with unsaved review changes
   dirtyAudioIds: Set<string>;
   pendingDeleteIds: Set<string>;
+  saveFailed: boolean; // 자동 저장 실패 — 홈에서 다시 시도 버튼 표시
   cleanAudioIntervals: Map<string, number>; // Drive-saved intervals for dirty comparison
   cleanSubDeckIntervals: Map<string, number>; // Drive-saved subdeck intervals
   cleanAudioSnapshots: Map<string, string>; // JSON snapshot of mutable fields per article
@@ -59,7 +60,10 @@ interface AppStore extends AppState {
   loadFullArticle: (id: string) => Promise<void>; // on-demand full JSON load → SummaryArticle → FullArticle
   saveAudioArticle: (article: AudioArticle) => Promise<void>; // upload flow (new article)
   deleteAudioArticle: (id: string) => Promise<void>;
-  saveDirtyArticles: () => Promise<void>; // 명시적 저장 — dirty → Drive
+  /** dirty → Drive. 편집은 자동 저장(auto)이 맡고, 삭제는 사용자가 확정할 때만 처리한다.
+   *  deleteIds = 이 영상만 지금 삭제 (다른 삭제 예정 항목은 건드리지 않음) */
+  saveDirtyArticles: (opts?: { auto?: boolean; deleteIds?: string[] }) => Promise<void>;
+  patchArticleSummary: (id: string, patch: Partial<ArticleSummary>) => Promise<void>; // 제목·접근 시각처럼 목록 정보만 바꿀 때
   getFullArticle: (id: string) => FullArticle | undefined; // type-safe accessor
   diagnoseCorrupted: () => Promise<void>; // console diagnostic
 
@@ -77,7 +81,7 @@ interface AppStore extends AppState {
 
   // Review actions
   markReviewDone: (type: 'article' | 'audio' | 'subdeck' | 'saved-sentences', id: string) => Promise<void>;
-  cycleReviewInterval: (type: 'article' | 'audio' | 'subdeck' | 'saved-sentences', id: string, silent?: boolean) => Promise<void>;
+  cycleReviewInterval: (type: 'article' | 'audio' | 'subdeck' | 'saved-sentences', id: string, silent?: boolean, to?: number) => Promise<void>; // to 없으면 다음 단계로
 
   // Saved state (Drive SSOT)
   updateSavedSentenceIndices: (articleId: string, indices: number[]) => void;
@@ -86,7 +90,6 @@ interface AppStore extends AppState {
   updateArticleSource: (articleId: string, source: string) => void;
   setResumeCursor: (articleId: string, index: number) => void;
   persistLastIndex: (articleId: string, index: number) => Promise<void>;
-  discardArticleEdits: (articleId: string) => Promise<void>;
 
   // OAuth actions
   setAccessToken: (token: string | null, expiresIn?: number) => void;
@@ -106,12 +109,13 @@ interface AppStore extends AppState {
 function snapshotArticle(a: StoreArticle): string {
   return JSON.stringify({
     ri: a.reviewInterval || 0,
+    nr: a.nextReviewDate ? new Date(a.nextReviewDate).toDateString() : null, // 주기가 같아도 '복습 완료'는 저장 대상
     sd: a.savedAsDeck || false,
     si: (a.savedSentenceIndices || []).slice().sort(),
     sr: a.savedSentenceReview || null,
     sdr: (a.subDeckReviews || [])
       .filter(r => r.saved || r.reviewInterval || r.nextReviewDate) // exclude empty entries
-      .map(r => ({ s: r.startIndex, e: r.endIndex, ri: r.reviewInterval, saved: r.saved || false }))
+      .map(r => ({ s: r.startIndex, e: r.endIndex, ri: r.reviewInterval, nr: r.nextReviewDate ? new Date(r.nextReviewDate).toDateString() : null, saved: r.saved || false }))
       .sort((a, b) => a.s - b.s || a.e - b.e),
     hidden: a.kind === 'loaded' ? a.sentences.filter(s => s.hidden).map(s => s.index) : [],
     src: a.source || '',
@@ -162,6 +166,23 @@ function checkCleanAndUpdateDirty(get: () => AppStore, set: (partial: Partial<Ap
   set({ dirtyAudioIds: dirty });
 }
 
+/** 나눈 덱의 복습 상태를 부모 영상에 옮긴다 — 부모가 저장 단위 */
+function putSubDeckReview(get: () => AppStore, set: (partial: Partial<AppStore>) => void, deck: SubDeck) {
+  const same = (r: { startIndex: number; endIndex: number }) => r.startIndex === deck.startIndex && r.endIndex === deck.endIndex;
+  set({
+    audioArticles: get().audioArticles.map(a => {
+      if (a.id !== deck.parentId) return a;
+      const reviews = a.subDeckReviews || [];
+      const entry = {
+        ...(reviews.find(same) || { startIndex: deck.startIndex, endIndex: deck.endIndex }),
+        reviewInterval: deck.reviewInterval || 0,
+        nextReviewDate: deck.nextReviewDate ? new Date(deck.nextReviewDate).toISOString() : null,
+      };
+      return { ...a, subDeckReviews: [...reviews.filter(r => !same(r)), entry] };
+    }),
+  });
+}
+
 /** Helper: get DriveService from current token, or null */
 function getDriveService(token: string | null): GoogleDriveService | null {
   if (!token) return null;
@@ -198,6 +219,7 @@ async function patchIndexSummary(
   }
 }
 
+let saveQueue: Promise<unknown> = Promise.resolve(); // 저장은 한 번에 하나씩 — 겹치면 옛 내용이 나중에 덮어쓸 수 있음
 let scriptSyncQueue: Promise<unknown> = Promise.resolve(); // 대본 동기화는 한 번에 하나씩
 
 export const useAppStore = create<AppStore>((set, get) => ({
@@ -210,6 +232,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   pendingDeletePlaylistIds: new Set<string>(),
   dirtyAudioIds: new Set<string>(),
   pendingDeleteIds: new Set<string>(),
+  saveFailed: false,
   cleanAudioIntervals: new Map<string, number>(),
   cleanSubDeckIntervals: new Map<string, number>(),
   cleanAudioSnapshots: new Map<string, string>(),
@@ -343,6 +366,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       // Don't clear existing articles — token may be temporarily unavailable
       return;
     }
+    await get().saveDirtyArticles({ auto: true }); // 아직 안 올라간 편집을 옛 목록으로 덮지 않도록 먼저 저장
     void get().loadPlaylists(); // fire-and-forget — 실패해도 article 로딩과 무관
     try {
       console.log('[loadAudioArticles] START');
@@ -354,6 +378,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         const articles: StoreArticle[] = summaries.map((s: ArticleSummary): StoreArticle => {
           // Preserve FullArticle if already loaded in store
           const existing = existingArticles.find(a => a.id === s.id);
+          if (existing && get().dirtyAudioIds.has(s.id)) return existing; // 저장 못 한 편집 보존
           if (existing && existing.kind === 'loaded') {
             // Update review fields from index (may be newer) but keep sentences
             return {
@@ -394,7 +419,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
         const cleanSnapshots = new Map<string, string>();
         const cleanIntervals = new Map<string, number>();
         articles.forEach(a => {
-          cleanSnapshots.set(a.id, snapshotArticle(a));
+          const kept = get().dirtyAudioIds.has(a.id) ? get().cleanAudioSnapshots.get(a.id) : undefined;
+          cleanSnapshots.set(a.id, kept ?? snapshotArticle(a));
           cleanIntervals.set(a.id, a.reviewInterval || 0);
         });
         set({ audioArticles: articles, cleanAudioSnapshots: cleanSnapshots, cleanAudioIntervals: cleanIntervals });
@@ -451,7 +477,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
     if (!drive) return;
     try {
       const playlists = await drive.loadPlaylists();
-      if (playlists) set({ playlists });
+      if (playlists && !get().playlistsDirty) set({ playlists });
     } catch { /* non-critical */ }
   },
 
@@ -491,9 +517,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
     const drive = getDriveService(get().accessToken);
     if (!drive) return;
     try {
-      const remote = await drive.loadPlaylists();
-      if (!remote) return;
-      await drive.savePlaylists(remote.map(p => p.id === plId ? { ...p, lastArticleId: articleId } : p));
+      await enqueueIndexWrite(async () => {
+        const remote = await drive.loadPlaylists();
+        if (remote) await drive.savePlaylists(remote.map(p => p.id === plId ? { ...p, lastArticleId: articleId } : p));
+      });
     } catch (e) {
       console.warn('[playlist] cursor persist failed', e);
     }
@@ -739,17 +766,24 @@ export const useAppStore = create<AppStore>((set, get) => ({
   // Save all dirty audio articles to Drive (user clicks "저장")
   // CQRS-lite: full article dirty → write {id}.json + index.json
   //            summary-only dirty → write index.json only
-  saveDirtyArticles: async () => {
+  patchArticleSummary: async (id: string, patch: Partial<ArticleSummary>) => {
+    await patchIndexSummary(get, id, s => ({ ...s, ...patch }));
+  },
+
+  saveDirtyArticles: (opts = {}) => {
+    const { auto = false, deleteIds } = opts;
+    const run = async () => {
     const drive = getDriveService(get().accessToken);
     if (!drive) return;
     const dirtyIds = get().dirtyAudioIds;
-    const pendingDeletes = get().pendingDeleteIds;
+    const pendingDeletes = deleteIds ? new Set(deleteIds) : auto ? new Set<string>() : get().pendingDeleteIds;
     const playlistsDirty = get().playlistsDirty;
-    const pendingPlaylistDeletes = get().pendingDeletePlaylistIds;
+    const pendingPlaylistDeletes = auto || deleteIds ? new Set<string>() : get().pendingDeletePlaylistIds;
+    const written = new Map<string, StoreArticle>(); // 실제로 올린 상태 — 저장 중에 바뀐 편집을 '저장됨'으로 착각하지 않도록
     if (dirtyIds.size === 0 && pendingDeletes.size === 0 && !playlistsDirty && pendingPlaylistDeletes.size === 0) return;
 
     try {
-      set({ isLoading: true });
+      if (!auto) set({ isLoading: true });
 
       // 1. Process pending deletes
       for (const deleteId of Array.from(pendingDeletes)) {
@@ -769,7 +803,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
         const playlistsChanged = cleanedPlaylists.some((p, i) => p.articleIds.length !== currentPlaylists[i].articleIds.length);
         set({
           audioArticles: remaining,
-          pendingDeleteIds: new Set(),
+          pendingDeleteIds: new Set(Array.from(get().pendingDeleteIds).filter(x => !pendingDeletes.has(x))),
+          dirtyAudioIds: new Set(Array.from(get().dirtyAudioIds).filter(x => !pendingDeletes.has(x))),
           playlists: cleanedPlaylists,
           playlistsDirty: get().playlistsDirty || playlistsChanged,
         });
@@ -781,6 +816,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         if (pendingDeletes.has(articleId)) continue;
         const article = get().audioArticles.find(a => a.id === articleId);
         if (!article) continue;
+        written.set(articleId, article);
 
         if (article.kind === 'loaded') {
           // FullArticle — write individual {id}.json to Drive
@@ -817,8 +853,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
           );
           for (const articleId of Array.from(dirtyIds)) {
             if (pendingDeletes.has(articleId)) continue;
-            const article = get().audioArticles.find(a => a.id === articleId);
-            if (article) merged.set(articleId, toIndexSummary(article));
+            const article = written.get(articleId);
+            const live = get().audioArticles.find(a => a.id === articleId); // 위치·고정은 따로 저장되므로 최신값
+            if (article) merged.set(articleId, { ...toIndexSummary(article), lastIndex: live?.lastIndex, starred: live?.starred });
           }
           summaries = Array.from(merged.values());
         } else {
@@ -831,36 +868,45 @@ export const useAppStore = create<AppStore>((set, get) => ({
       // 4. Update clean snapshots to current saved state
       const cleanIntervals = new Map(get().cleanAudioIntervals);
       const cleanSnapshots = new Map(get().cleanAudioSnapshots);
-      for (const articleId of Array.from(dirtyIds)) {
-        const article = get().audioArticles.find(a => a.id === articleId);
-        if (article) {
-          cleanIntervals.set(articleId, article.reviewInterval || 0);
-          cleanSnapshots.set(articleId, snapshotArticle(article));
-        }
-      }
-      set({ dirtyAudioIds: new Set(), cleanAudioIntervals: cleanIntervals, cleanAudioSnapshots: cleanSnapshots });
+      written.forEach((article, articleId) => {
+        cleanIntervals.set(articleId, article.reviewInterval || 0);
+        cleanSnapshots.set(articleId, snapshotArticle(article));
+      });
+      set({ cleanAudioIntervals: cleanIntervals, cleanAudioSnapshots: cleanSnapshots });
+      written.forEach((_, articleId) => checkCleanAndUpdateDirty(get, set, articleId));
       }
 
       // 5. Flush playlist edits (create/rename/reorder/delete/mode 전부 lazy 경유)
       if (get().playlistsDirty || pendingPlaylistDeletes.size > 0) {
-        const remaining = get().playlists.filter(p => !pendingPlaylistDeletes.has(p.id));
-        await drive.savePlaylists(remaining);
-        set({ playlists: remaining, playlistsDirty: false, pendingDeletePlaylistIds: new Set() });
+        const before = get().playlists;
+        const remaining = before.filter(p => !pendingPlaylistDeletes.has(p.id));
+        await enqueueIndexWrite(() => drive.savePlaylists(remaining));
+        const changedMeanwhile = get().playlists !== before;
+        set({
+          playlists: get().playlists.filter(p => !pendingPlaylistDeletes.has(p.id)),
+          playlistsDirty: changedMeanwhile,
+          pendingDeletePlaylistIds: new Set(Array.from(get().pendingDeletePlaylistIds).filter(x => !pendingPlaylistDeletes.has(x))),
+        });
       }
+      set({ saveFailed: false });
     } catch (error) {
       if (error instanceof DriveAuthError) {
         // Dirty IDs preserved — re-auth dialog will trigger retry
-        set({ needsReAuth: true, error: '토큰 만료 — 재로그인 후 자동 저장됩니다' });
+        set({ needsReAuth: true, saveFailed: true });
       } else {
-        const errorMessage = error instanceof Error ? error.message : 'Drive 저장 실패';
-        set({ error: errorMessage });
+        console.error('[save] failed', error);
+        set({ saveFailed: true, error: '저장하지 못했습니다. 인터넷 연결을 확인한 뒤 ‘다시 저장’을 눌러 주세요.' });
       }
     } finally {
-      set({ isLoading: false });
+      if (!auto) set({ isLoading: false });
     }
+    };
+    const p = saveQueue.then(run, run);
+    saveQueue = p.catch(() => { /* 다음 저장은 계속 */ });
+    return p;
   },
 
-  // Review actions — local state only, marks dirty (Drive save on explicit "저장")
+  // Review actions — local state only, marks dirty (자동 저장이 Drive에 반영)
   markReviewDone: async (type: 'article' | 'audio' | 'subdeck' | 'saved-sentences', id: string) => {
     try {
       if (type === 'audio') {
@@ -903,6 +949,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         next.setDate(next.getDate() + interval);
         const updated = { ...deck, reviewInterval: interval, nextReviewDate: next, lastAccessed: new Date() };
         set({ subDecks: get().subDecks.map(d => d.id === id ? updated : d) });
+        putSubDeckReview(get, set, updated);
         checkCleanAndUpdateDirty(get, set, deck.parentId);
         await localDB.markReviewDone('subdeck', id);
       }
@@ -914,13 +961,13 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   // silent=true (완주 자동복습): dirty/Save 경유 없이 index.json에 복습 필드만 조용히 patch —
   // persistLastIndex와 동일 규칙. 수동 사이클(홈 chip)은 기존대로 dirty→Save.
-  cycleReviewInterval: async (type: 'article' | 'audio' | 'subdeck' | 'saved-sentences', id: string, silent = false) => {
+  cycleReviewInterval: async (type: 'article' | 'audio' | 'subdeck' | 'saved-sentences', id: string, silent = false, to?: number) => {
     try {
       if (type === 'audio') {
         const article = get().audioArticles.find(a => a.id === id);
         if (!article) return;
         const wasClean = !get().dirtyAudioIds.has(id);
-        const newInterval = localDB.cycleInterval(article.reviewInterval || 0);
+        const newInterval = to ?? localDB.cycleInterval(article.reviewInterval || 0);
         let nextReviewDate: Date | null = null;
         if (newInterval > 0) {
           nextReviewDate = new Date();
@@ -946,7 +993,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       } else if (type === 'article') {
         const record = await localDB.getArticleById(id);
         if (!record) return;
-        const newInterval = localDB.cycleInterval(record.reviewInterval || 0);
+        const newInterval = to ?? localDB.cycleInterval(record.reviewInterval || 0);
         await localDB.setReviewInterval('article', id, newInterval);
         await get().loadArticles();
         void get().syncScripts();
@@ -964,7 +1011,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         if (!article) return;
         const wasClean = !get().dirtyAudioIds.has(id);
         const currentInterval = article.savedSentenceReview?.reviewInterval || 0;
-        const newInterval = localDB.cycleInterval(currentInterval);
+        const newInterval = to ?? localDB.cycleInterval(currentInterval);
         let nextReviewDate: string | null = null;
         if (newInterval > 0) {
           const d = new Date(); d.setDate(d.getDate() + newInterval);
@@ -989,7 +1036,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         // SubDeck: local state + mark parent dirty only if changed from clean
         const deck = get().subDecks.find(d => d.id === id);
         if (!deck) return;
-        const newInterval = localDB.cycleInterval(deck.reviewInterval || 0);
+        const newInterval = to ?? localDB.cycleInterval(deck.reviewInterval || 0);
         let nextReviewDate: Date | null = null;
         if (newInterval > 0) {
           nextReviewDate = new Date();
@@ -1008,6 +1055,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
           }));
         } else {
           // SubDeck review is stored in parent article's subDeckReviews — update snapshot there
+          putSubDeckReview(get, set, updated);
           checkCleanAndUpdateDirty(get, set, deck.parentId);
         }
         await localDB.setReviewInterval('subdeck', id, newInterval);
@@ -1046,49 +1094,6 @@ export const useAppStore = create<AppStore>((set, get) => ({
   persistLastIndex: async (articleId: string, index: number) => {
     get().setResumeCursor(articleId, index);
     await patchIndexSummary(get, articleId, s => ({ ...s, lastIndex: index }));
-  },
-
-  // 미저장 콘텐츠 편집 버리기 — 저장 안 하고 나갈 때 경고 후 확정 discard.
-  // dirty 즉시 해제(Home Save 버튼에서 사라짐) + Drive에서 재로드해 in-memory 편집(hidden/save 등) 되돌림.
-  // 커서(lastIndex)는 유지(req: 자동저장) — set 시점의 live 값을 씀.
-  discardArticleEdits: async (articleId: string) => {
-    if (!get().dirtyAudioIds.has(articleId)) return;
-    const d = new Set(get().dirtyAudioIds);
-    d.delete(articleId);
-    set({ dirtyAudioIds: d });
-    const drive = getDriveService(get().accessToken);
-    if (!drive) return;
-    try {
-      const raw = await drive.getArticle(articleId);
-      if (!raw) return;
-      const cur = get().audioArticles.find(a => a.id === articleId); // live — setResumeCursor로 갱신된 커서 보존
-      const loaded: FullArticle = {
-        kind: 'loaded',
-        id: raw.id,
-        title: raw.title,
-        sentences: raw.sentences,
-        variants: raw.variants,
-        activeVariant: raw.activeVariant,
-        splitPoints: raw.splitPoints,
-        subDeckReviews: raw.subDeckReviews,
-        savedAsDeck: raw.savedAsDeck,
-        savedSentenceIndices: raw.savedSentenceIndices,
-        savedSentenceReview: raw.savedSentenceReview,
-        source: raw.source,
-        exprs: raw.exprs,
-        starred: raw.starred,
-        lastIndex: cur?.lastIndex ?? raw.lastIndex,
-        nextReviewDate: raw.nextReviewDate,
-        reviewInterval: raw.reviewInterval ?? 0,
-        createdAt: raw.createdAt,
-        lastAccessed: raw.lastAccessed,
-      };
-      const snaps = new Map(get().cleanAudioSnapshots);
-      snaps.set(articleId, snapshotArticle(loaded));
-      set({ audioArticles: get().audioArticles.map(a => a.id === articleId ? loaded : a), cleanAudioSnapshots: snaps });
-    } catch (e) {
-      console.warn('[discard] reload failed', e);
-    }
   },
 
   updateArticleSentences: (articleId: string, sentences: SentenceEntry[]) => {
@@ -1178,7 +1183,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   retryAfterReAuth: async () => {
     // After successful re-auth, retry saving dirty articles
     const dirtyIds = get().dirtyAudioIds;
-    if (dirtyIds.size > 0) {
+    if (dirtyIds.size > 0 || get().playlistsDirty) {
       console.log('[auth] retrying save for', dirtyIds.size, 'dirty articles after re-auth');
       await get().saveDirtyArticles();
     }
@@ -1263,3 +1268,22 @@ export const useLearningStore = create<LearningStore>((set, get) => ({
     }
   },
 }));
+
+// ── 자동 저장 ── 편집이 멈추고 1초 뒤 Drive에 반영. 탭을 숨기거나 닫을 때는 바로 보낸다.
+const hasUnsaved = () => {
+  const s = useAppStore.getState();
+  return !!s.accessToken && (s.dirtyAudioIds.size > 0 || s.playlistsDirty);
+};
+let autosaveTimer: ReturnType<typeof setTimeout> | undefined;
+const autosave = () => { clearTimeout(autosaveTimer); if (hasUnsaved()) void useAppStore.getState().saveDirtyArticles({ auto: true }); };
+useAppStore.subscribe((s, prev) => {
+  if (s.dirtyAudioIds === prev.dirtyAudioIds && s.audioArticles === prev.audioArticles && s.playlists === prev.playlists && s.accessToken === prev.accessToken) return;
+  if (!hasUnsaved()) return;
+  clearTimeout(autosaveTimer);
+  autosaveTimer = setTimeout(autosave, 1000);
+});
+if (typeof window !== 'undefined') {
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') autosave(); });
+  window.addEventListener('online', autosave);
+  window.addEventListener('beforeunload', e => { if (hasUnsaved()) { autosave(); e.preventDefault(); e.returnValue = ''; } });
+}

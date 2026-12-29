@@ -16,6 +16,9 @@ export interface Article {
   lastAccessed: Date;
   lastIndex?: number; // 마지막 학습 문장 (이어서 학습)
   savedIndices?: number[]; // 저장한 문장 번호. 없으면 예전 savedSentences 테이블 기준
+  savedAsDeck?: boolean; // 저장함에 담은 대본
+  savedReview?: { reviewInterval: number; nextReviewDate: string | null }; // 저장한 문장 묶음의 복습
+  source?: string; // 원본 유튜브 주소
   updatedAt?: number; // 직접 추가한 대본의 기기 간 병합 기준 (ms)
 }
 

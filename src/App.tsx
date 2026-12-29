@@ -11,12 +11,19 @@ import TimestampEditorScreen from './screens/TimestampEditorScreen';
 import GlobalAuthManager from './components/GlobalAuthManager';
 import ReAuthDialog from './components/ReAuthDialog';
 import { useAppStore } from './stores/appStore';
-import theme from './theme';
+import theme, { applyTextScale } from './theme';
+import { readUiPref } from './utils/uiPrefs';
+
+applyTextScale(readUiPref('textScale', 1));
 
 // 플레이리스트 이전/다음 영상 전환 시 로컬 state(audio, article) 완전 리셋 — id별 강제 remount
 const AudioLearningRoute: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   return <AudioLearningScreen key={id} />;
+};
+const ScriptLearningRoute: React.FC = () => {
+  const { id } = useParams<{ id: string }>();
+  return <SentenceLearningScreen key={id} />;
 };
 
 // Google OAuth Client ID - 사용자가 설정해야 함
@@ -45,7 +52,7 @@ const App: React.FC = () => {
         <Router>
           <Routes>
             <Route path="/" element={<HomeScreen />} />
-            <Route path="/learn/:id" element={<SentenceLearningScreen />} />
+            <Route path="/learn/:id" element={<ScriptLearningRoute />} />
             <Route path="/learn-audio/:id" element={<AudioLearningRoute />} />
             <Route path="/edit-timestamps/:id" element={<TimestampEditorScreen />} />
             <Route path="/saved" element={<SavedSentencesScreen />} />

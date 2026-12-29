@@ -1,15 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert, Badge, Box, Button, Card, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel,
-  IconButton, LinearProgress, List, ListItem, ListItemText, MenuItem, Paper, Popover, Slider, Switch, TextField, Tooltip, Typography,
+  IconButton, LinearProgress, Snackbar, List, ListItem, ListItemText, MenuItem, Paper, Popover, Slider, Switch, TextField, Tooltip, Typography,
 } from '@mui/material';
-import { Bookmark, BookmarkBorder, Edit, Home, Settings, Visibility, VisibilityOff } from '@mui/icons-material';
+import { Bookmark, BookmarkBorder, Edit, Home, OpenInNew, Settings, Visibility, VisibilityOff } from '@mui/icons-material';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Article } from '../types';
 import { useAppStore, useLearningStore } from '../stores/appStore';
+import { itemPath, kindLabel, playItems, playlistNavOf } from '../utils/playlist';
 import { localDB } from '../services/database';
 import { speechService } from '../services/speechService';
 import { usePersistedState } from '../utils/uiPrefs';
+import HeaderButton from '../components/HeaderButton';
+import TextSizeControl from '../components/TextSizeControl';
 import PlayerBar from '../components/PlayerBar';
 import ScriptDialog from '../components/ScriptDialog';
 import ShortcutHelp from '../components/ShortcutHelp';
@@ -39,6 +42,27 @@ const SentenceLearningScreen: React.FC = () => {
   const articleRef = useRef<Article | null>(null);
   articleRef.current = article;
 
+  // 재생목록·저장 문장 묶음으로 들어온 경우
+  const playlistId = searchParams.get('playlist');
+  const sentencesParam = searchParams.get('sentences');
+  const only = useMemo(() => {
+    const list = (sentencesParam || '').split(',').map(Number).filter(Boolean);
+    return list.length ? new Set(list) : null;
+  }, [sentencesParam]);
+  const storeArticles = useAppStore(s => s.articles);
+  const audioArticles = useAppStore(s => s.audioArticles);
+  const playlists = useAppStore(s => s.playlists);
+  const setPlaylistCursor = useAppStore(s => s.setPlaylistCursor);
+  const nav = useMemo(
+    () => playlistNavOf(playlists.find(p => p.id === playlistId), playItems(audioArticles, storeArticles), id),
+    [playlists, playlistId, audioArticles, storeArticles, id],
+  );
+  useEffect(() => { if (playlistId && id) void setPlaylistCursor(playlistId, id); }, [playlistId, id, setPlaylistCursor]);
+  const [notice, setNotice] = useState('');
+  const titleRef = useRef<HTMLHeadingElement | null>(null);
+  const loaded = !!article;
+  useEffect(() => { if (loaded) titleRef.current?.focus({ preventScroll: true }); }, [loaded]); // 낭독기·키보드가 이 화면에서 시작하도록
+
   // 불러오기: 주소의 ?sentence 가 우선, 없으면 지난번 위치
   useEffect(() => {
     if (!id) return;
@@ -52,37 +76,45 @@ const SentenceLearningScreen: React.FC = () => {
         found.savedIndices = rows.filter(r => r.articleId === id).map(r => r.sentenceIndex);
       }
       const asked = parseInt(searchParams.get('sentence') || '', 10);
-      const start = asked || found.lastIndex || 1;
+      const start = asked || (only ? Math.min(...Array.from(only)) : found.lastIndex) || 1;
       setCurrentIndex(start >= 1 && start <= found.sentences.length ? start : 1);
       if (asked) useLearningStore.setState({ isCumulative: false });
+      if (searchParams.get('autoplay')) playAfterMove.current = true;
       if (!cancelled) setArticle(found);
     })().catch(e => { console.error('Failed to load article:', e); navigate('/', { replace: true }); });
     return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
-  // 나가거나 탭을 숨길 때 위치 저장
+  // 문장을 옮길 때마다 이 기기에 위치를 남기고(새로고침 대비), 나가거나 탭을 숨길 때 다른 기기로도 보낸다
+  const partial = !!only;
+  const savePosition = useCallback(async (leaving = false) => {
+    const a = articleRef.current;
+    if (!a || partial) return;
+    const at = useLearningStore.getState().currentIndex;
+    const lastIndex = leaving && at >= a.sentences.length ? 1 : at; // 끝까지 보고 나갔으면 다음엔 처음부터
+    await localDB.patchArticle(a.id, () => ({ lastIndex }));
+  }, [partial]);
   useEffect(() => {
-    const persist = async () => {
-      const a = articleRef.current;
-      if (!a) return;
-      const at = useLearningStore.getState().currentIndex;
-      const lastIndex = at >= a.sentences.length ? 1 : at; // 끝까지 봤으면 다음엔 처음부터
-      if (a.lastIndex === lastIndex) return;
-      const next = { ...a, lastIndex };
-      articleRef.current = next;
-      await localDB.saveArticle(next);
+    if (!article) return;
+    const t = setTimeout(() => void savePosition(), 400);
+    return () => clearTimeout(t);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentIndex, article?.id, savePosition]);
+  useEffect(() => {
+    const persist = async (leaving: boolean) => {
+      await savePosition(leaving);
       await useAppStore.getState().loadArticles();
       void useAppStore.getState().syncScripts();
     };
-    const onHide = () => { if (document.visibilityState === 'hidden') void persist(); };
+    const onHide = () => { if (document.visibilityState === 'hidden') void persist(false); };
     document.addEventListener('visibilitychange', onHide);
     return () => {
       document.removeEventListener('visibilitychange', onHide);
-      void persist().finally(resetLearningState);
+      void persist(true).finally(resetLearningState);
       speechService.stop();
     };
-  }, [id, resetLearningState]);
+  }, [id, resetLearningState, savePosition]);
 
   // 학습 중 화면 꺼짐 방지
   useEffect(() => {
@@ -106,8 +138,8 @@ const SentenceLearningScreen: React.FC = () => {
     if (!article) return [];
     if (!isCumulative) return article.sentences.filter(s => s.index === currentIndex);
     const from = windowSize === 'full' ? 1 : Math.max(1, currentIndex - windowSize + 1);
-    return article.sentences.filter(s => s.index >= from && s.index <= currentIndex && !s.hidden);
-  }, [article, isCumulative, currentIndex, windowSize]);
+    return article.sentences.filter(s => s.index >= from && s.index <= currentIndex && !s.hidden && (!only || only.has(s.index)));
+  }, [article, isCumulative, currentIndex, windowSize, only]);
 
   const speak = useCallback((fromItem = 0, fromWord = 0) => {
     if (!displayed.length) return;
@@ -131,7 +163,7 @@ const SentenceLearningScreen: React.FC = () => {
     if (item >= 0) speak(item, active!.word); else speak();
   }, [isPlaying, active, displayed, speak, stop]);
 
-  const visible = useMemo(() => (article?.sentences || []).filter(s => !s.hidden).map(s => s.index), [article]);
+  const visible = useMemo(() => (article?.sentences || []).filter(s => (only ? only.has(s.index) : !s.hidden)).map(s => s.index), [article, only]);
   const prevIndex = [...visible].reverse().find(i => i < currentIndex);
   const nextIndex = visible.find(i => i > currentIndex);
 
@@ -158,25 +190,38 @@ const SentenceLearningScreen: React.FC = () => {
     setIsCumulative(!isCumulative);
   }, [stop, setIsCumulative, isCumulative]);
 
-  const update = useCallback(async (next: Article) => {
-    setArticle(next);
-    await localDB.saveArticle(next);
+  const update = useCallback(async (change: (a: Article) => Partial<Article>) => {
+    if (!id) return;
+    const next = await localDB.patchArticle(id, change);
+    if (next) setArticle(next);
     await useAppStore.getState().loadArticles();
     void useAppStore.getState().syncScripts();
-  }, []);
+  }, [id]);
+
+  const goPrev = useCallback(() => {
+    if (prevIndex != null) goTo(prevIndex);
+    else if (nav?.prev) navigate(itemPath(nav.prev, nav.playlist, true));
+  }, [prevIndex, goTo, nav, navigate]);
+  const goNext = useCallback(() => {
+    if (nextIndex != null) goTo(nextIndex);
+    else if (nav?.next) navigate(itemPath(nav.next, nav.playlist, true));
+  }, [nextIndex, goTo, nav, navigate]);
 
   const isSaved = !!article?.savedIndices?.includes(currentIndex);
   const toggleSaved = useCallback(async () => {
     if (!article) return;
-    const list = article.savedIndices || [];
-    const next = list.includes(currentIndex) ? list.filter(i => i !== currentIndex) : [...list, currentIndex].sort((a, b) => a - b);
-    await update({ ...article, savedIndices: next });
+    const shown = article.savedIndices || [];
+    const adding = !shown.includes(currentIndex);
+    await update(a => {
+      const list = a.savedIndices || shown;
+      return { savedIndices: (adding ? Array.from(new Set([...list, currentIndex])) : list.filter(i => i !== currentIndex)).sort((x, y) => x - y) };
+    });
+    setNotice(adding ? '저장함에 담았습니다' : '저장함에서 뺐습니다');
   }, [article, currentIndex, update]);
 
   const setHidden = useCallback((index: number, hidden: boolean) => {
-    if (!article) return;
-    void update({ ...article, sentences: article.sentences.map(s => s.index === index ? { ...s, hidden } : s) });
-  }, [article, update]);
+    void update(a => ({ sentences: a.sentences.map(s => s.index === index ? { ...s, hidden } : s) }));
+  }, [update]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -185,15 +230,15 @@ const SentenceLearningScreen: React.FC = () => {
       const run = (fn: () => void) => { e.preventDefault(); fn(); };
       if (e.key === 'ArrowUp' || e.code === 'KeyR') run(() => speak());
       else if (e.key === 'ArrowDown') run(toggleCumulative);
-      else if (e.key === 'ArrowLeft') run(() => goTo(prevIndex));
-      else if (e.key === 'ArrowRight') run(() => goTo(nextIndex));
+      else if (e.key === 'ArrowLeft') run(goPrev);
+      else if (e.key === 'ArrowRight') run(goNext);
       else if (e.code === 'Space') run(toggle);
       else if (e.code === 'KeyS') run(() => void toggleSaved());
       else if (e.code === 'KeyB') run(() => setIsBlind(b => !b));
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [editOpen, hiddenOpen, settingsAnchor, speak, toggleCumulative, goTo, prevIndex, nextIndex, toggle, toggleSaved, setIsBlind]);
+  }, [editOpen, hiddenOpen, settingsAnchor, speak, toggleCumulative, goPrev, goNext, toggle, toggleSaved, setIsBlind]);
 
   if (!article) {
     return <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100dvh' }}><CircularProgress /></Box>;
@@ -209,20 +254,16 @@ const SentenceLearningScreen: React.FC = () => {
       <Paper elevation={2} sx={{ p: 1, display: 'flex', alignItems: 'center', gap: 0.5, flexShrink: 0 }}>
         <Tooltip title="홈으로"><IconButton onClick={() => navigate('/')} aria-label="홈으로"><Home /></IconButton></Tooltip>
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography component="h1" noWrap sx={{ fontWeight: 700, fontSize: { xs: '0.95rem', sm: '1.1rem' } }}>{article.title}</Typography>
-          <Typography variant="caption" color="text.secondary">{currentIndex} / {total} 문장</Typography>
+          <Typography component="h1" noWrap tabIndex={-1} ref={titleRef} sx={{ outline: 'none', fontWeight: 700, fontSize: { xs: '0.95rem', sm: '1.1rem' } }}>{article.title}</Typography>
+          <Typography variant="caption" color="text.secondary">{only ? `저장한 문장 ${Math.max(1, visible.indexOf(currentIndex) + 1)} / ${visible.length}` : `${currentIndex} / ${total} 문장`}{nav && ` · ${nav.name} ${nav.pos + 1}/${nav.total}`}</Typography>
         </Box>
-        <Tooltip title={isBlind ? '글자 보이기' : '글자 가리고 듣기'}>
-          <IconButton onClick={() => setIsBlind(!isBlind)} color={isBlind ? 'primary' : 'default'} aria-label="글자 가리고 듣기" aria-pressed={isBlind}>
-            {isBlind ? <VisibilityOff /> : <Visibility />}
-          </IconButton>
-        </Tooltip>
-        <Tooltip title={isSaved ? '저장한 문장에서 빼기' : '이 문장 저장'}>
-          <IconButton onClick={() => void toggleSaved()} color={isSaved ? 'primary' : 'default'} aria-label="이 문장 저장" aria-pressed={isSaved}>
-            {isSaved ? <Bookmark /> : <BookmarkBorder />}
-          </IconButton>
-        </Tooltip>
-        <Tooltip title="학습 설정"><IconButton onClick={e => setSettingsAnchor(e.currentTarget)} aria-label="학습 설정"><Settings /></IconButton></Tooltip>
+        <HeaderButton label="가리기" hint={isBlind ? '글자 보이기' : '글자 가리고 듣기'} pressed={isBlind} onClick={() => setIsBlind(!isBlind)}>
+          {isBlind ? <VisibilityOff /> : <Visibility />}
+        </HeaderButton>
+        <HeaderButton label="저장" hint={isSaved ? '저장한 문장에서 빼기' : '이 문장 저장'} pressed={isSaved} onClick={() => void toggleSaved()}>
+          {isSaved ? <Bookmark /> : <BookmarkBorder />}
+        </HeaderButton>
+        <HeaderButton label="설정" hint="학습 설정" onClick={e => setSettingsAnchor(e.currentTarget)}><Settings /></HeaderButton>
       </Paper>
 
       <Box
@@ -256,9 +297,9 @@ const SentenceLearningScreen: React.FC = () => {
                           onClick={() => speak(i, wi)}
                           sx={{
                             cursor: 'pointer', borderRadius: 0.5, transition: 'color .12s, background-color .12s',
-                            color: on ? 'primary.dark' : isBlind ? 'transparent' : isPlaying ? '#6d7486' : 'text.primary',
+                            color: isBlind ? 'transparent' : on ? 'primary.dark' : isPlaying ? '#6d7486' : 'text.primary',
                             bgcolor: on ? 'rgba(47,91,215,.14)' : 'transparent',
-                            textShadow: isBlind && !on ? '0 0 9px rgba(28,34,48,.45)' : 'none',
+                            textShadow: isBlind ? '0 0 9px rgba(28,34,48,.45)' : 'none',
                           }}
                         >
                           {w}
@@ -279,10 +320,12 @@ const SentenceLearningScreen: React.FC = () => {
       <PlayerBar
         isPlaying={isPlaying}
         isCumulative={isCumulative}
-        canPrev={prevIndex != null}
-        canNext={nextIndex != null}
-        onPrev={() => goTo(prevIndex)}
-        onNext={() => goTo(nextIndex)}
+        canPrev={prevIndex != null || !!nav?.prev}
+        canNext={nextIndex != null || !!nav?.next}
+        onPrev={goPrev}
+        onNext={goNext}
+        prevLabel={prevIndex == null && nav?.prev ? `이전 ${kindLabel(nav.prev)}` : undefined}
+        nextLabel={nextIndex == null && nav?.next ? `다음 ${kindLabel(nav.next)}` : undefined}
         onToggle={toggle}
         onReplay={() => speak()}
         onToggleCumulative={toggleCumulative}
@@ -296,6 +339,7 @@ const SentenceLearningScreen: React.FC = () => {
         transformOrigin={{ vertical: 'top', horizontal: 'right' }}
       >
         <Box sx={{ p: 2, width: 300 }}>
+          <TextSizeControl />
           <Typography variant="subtitle2">읽는 속도 {rate.toFixed(1)}배</Typography>
           <Slider value={rate} onChange={(_, v) => setRate(v as number)} min={0.5} max={2} step={0.1} size="small" aria-label="읽는 속도" />
           {voices.length > 0 && !localStorage.getItem('google_cloud_tts_api_key') && (
@@ -313,7 +357,8 @@ const SentenceLearningScreen: React.FC = () => {
           </TextField>
           {hasMemo && <FormControlLabel sx={{ mt: 1, display: 'flex' }} control={<Switch checked={showMemo} onChange={e => setShowMemo(e.target.checked)} />} label="해석 보기" />}
           <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', mt: 1 }}>
-            <Button startIcon={<Edit />} onClick={() => { stop(); setSettingsAnchor(null); setEditOpen(true); }}>대본 수정</Button>
+            {article.source && <Button startIcon={<OpenInNew />} href={article.source} target="_blank" rel="noreferrer">유튜브에서 열기</Button>}
+            <Button startIcon={<Edit />} onClick={async () => { stop(); setSettingsAnchor(null); await savePosition(); setEditOpen(true); }}>대본 수정</Button>
             <Button startIcon={current?.hidden ? <Visibility /> : <VisibilityOff />} onClick={() => setHidden(currentIndex, !current?.hidden)}>
               {current?.hidden ? '이 문장 다시 학습하기' : '이 문장 건너뛰기'}
             </Button>
@@ -342,14 +387,17 @@ const SentenceLearningScreen: React.FC = () => {
         <DialogActions><Button onClick={() => setHiddenOpen(false)}>닫기</Button></DialogActions>
       </Dialog>
 
+      <Snackbar open={!!notice} autoHideDuration={3000} onClose={(_, r) => r !== 'clickaway' && setNotice('')} message={notice} sx={{ bottom: { xs: 104, sm: 104 }, pointerEvents: 'none' }} />
+
       <ScriptDialog
         open={editOpen}
         article={article}
         onClose={() => setEditOpen(false)}
-        onSaved={saved => {
+        onSaved={(saved, _start, lost) => {
           setEditOpen(false);
           setArticle(saved);
-          setCurrentIndex(Math.min(currentIndex, saved.sentences.length));
+          setCurrentIndex(Math.min(saved.lastIndex || currentIndex, saved.sentences.length));
+          setNotice(lost ? `고쳤습니다. 저장한 문장 ${lost}개는 대본에서 사라져 저장함에서도 빠졌습니다.` : '고쳤습니다');
           void useAppStore.getState().loadArticles();
           void useAppStore.getState().syncScripts();
         }}

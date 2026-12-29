@@ -21,11 +21,11 @@ import {
   List,
   ListItem,
   ListItemText,
-  Tooltip,
   Badge,
   Popover,
   FormControlLabel,
   Switch,
+  Snackbar,
 } from '@mui/material';
 import {
   OpenInNew,
@@ -35,7 +35,6 @@ import {
   Visibility,
   VisibilityOff,
   VisibilityOffOutlined,
-  Save,
   Delete,
   FormatListBulleted,
   RestoreFromTrash,
@@ -53,6 +52,9 @@ import { FullArticle, StoreArticle, SentenceEntry } from '../types';
 import { useLearningStore, useAppStore } from '../stores/appStore';
 import { localDB } from '../services/database';
 import { audioSeekService } from '../services/audioSeekService';
+import HeaderButton from '../components/HeaderButton';
+import TextSizeControl from '../components/TextSizeControl';
+import { itemPath, kindLabel, PlayItem, playItems, playlistNavOf } from '../utils/playlist';
 import PlayerBar from '../components/PlayerBar';
 import ShortcutHelp from '../components/ShortcutHelp';
 import RecordCompare from '../components/RecordCompare';
@@ -77,54 +79,30 @@ const AudioLearningScreen: React.FC = () => {
     resetLearningState,
   } = useLearningStore();
 
-  const { dirtyAudioIds, saveDirtyArticles, cycleReviewInterval, deleteAudioArticle, pendingDeleteIds } = useAppStore();
+  const { saveDirtyArticles, cycleReviewInterval } = useAppStore();
+  const accessToken = useAppStore((s) => s.accessToken);
+  const scripts = useAppStore((s) => s.articles);
 
   // ── Playlist context (?playlist=<id>) — 이전/다음 영상 내비게이션 ──
   const playlists = useAppStore((s) => s.playlists);
   const storeArticles = useAppStore((s) => s.audioArticles);
   const playlistId = new URLSearchParams(window.location.search).get('playlist');
-  const playlistNav = React.useMemo(() => {
-    if (!playlistId || !id) return null;
-    const pl = playlists.find((p) => p.id === playlistId);
-    if (!pl) return null;
-    // 삭제된 아티클 제외
-    let existing = pl.articleIds.filter((aid) => storeArticles.some((a) => a.id === aid));
-    // saved 모드 플레이리스트: 저장 문장 없는 아티클은 건너뛰어 체인 유지
-    if (pl.mode === 'saved') {
-      existing = existing.filter((aid) =>
-        aid === id || storeArticles.find((a) => a.id === aid)?.savedSentenceIndices?.length,
-      );
-    }
-    const ids = pl.sortMode === 'alpha'
-      ? [...existing].sort((x, y) => {
-          const tx = storeArticles.find((a) => a.id === x)?.title || '';
-          const ty = storeArticles.find((a) => a.id === y)?.title || '';
-          return tx.localeCompare(ty);
-        })
-      : existing;
-    const pos = ids.indexOf(id);
-    if (pos === -1) return null;
-    return {
-      name: pl.name,
-      mode: pl.mode,
-      pos,
-      total: ids.length,
-      prevId: pos > 0 ? ids[pos - 1] : null,
-      nextId: pos < ids.length - 1 ? ids[pos + 1] : null,
-    };
-  }, [playlistId, id, playlists, storeArticles]);
+  const playlistNav = React.useMemo(
+    () => playlistNavOf(playlists.find((p) => p.id === playlistId), playItems(storeArticles, scripts), id),
+    [playlistId, id, playlists, storeArticles, scripts],
+  );
 
-  const goToPlaylistArticle = React.useCallback((targetId: string, autoplay: boolean) => {
-    if (!playlistId) return;
+  const goToPlaylistItem = React.useCallback((target: PlayItem, autoplay: boolean) => {
+    if (!playlistNav) return;
     audioSeekService.stop();
-    // saved 모드 플레이리스트: 대상 아티클의 저장 문장 덱으로 이동. full 모드는 plain 오픈.
-    const targetSaved = playlistNav?.mode === 'saved'
-      ? storeArticles.find((a) => a.id === targetId)?.savedSentenceIndices
-      : undefined;
-    const savedParam = targetSaved?.length ? `&sentences=${targetSaved.join(',')}` : '';
     // id 변경 → App.tsx의 key={id}로 강제 remount, 로컬 state 전부 리셋
-    navigate(`/learn-audio/${targetId}?playlist=${playlistId}${savedParam}${autoplay ? '&autoplay=1' : ''}`);
-  }, [playlistId, navigate, storeArticles, playlistNav?.mode]);
+    navigate(itemPath(target, playlistNav.playlist, autoplay));
+  }, [navigate, playlistNav]);
+
+  // 새로고침·주소로 바로 들어온 경우 — 홈을 거치지 않아 목록이 비어 있으므로 직접 불러온다
+  useEffect(() => {
+    if (accessToken && useAppStore.getState().audioArticles.length === 0) void useAppStore.getState().loadAudioArticles();
+  }, [accessToken]);
 
   // 플레이리스트 커서 — 이 영상이 최근 학습 위치로 기록 (조용히 write, Save 무관)
   const setPlaylistCursor = useAppStore((s) => s.setPlaylistCursor);
@@ -133,6 +111,7 @@ const AudioLearningScreen: React.FC = () => {
   }, [playlistId, id, setPlaylistCursor]);
 
   const [article, setArticle] = useState<FullArticle | null>(null);
+  const titleRef = useRef<HTMLHeadingElement | null>(null);
   // 표현 태그 → 문장별 그룹 (sent_idx = 0-based 원본 문장 index; 앱 sentence.index = pos+1)
   const exprsBySentIdx = React.useMemo(() => {
     const m = new Map<number, { surface: string; tier?: number }[]>();
@@ -155,11 +134,10 @@ const AudioLearningScreen: React.FC = () => {
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   // UI 조작 상태는 전역 저장(localStorage) — 마지막 사용값으로 진입. recordMode는 제외(마이크 권한 팝업 방지).
   const [playbackRate, setPlaybackRate] = usePersistedState<number>('playbackRate', 1.0);
-  const [isSaved, setIsSaved] = useState<boolean>(false);
+  const [notice, setNotice] = useState('');
   const [isBlindMode, setIsBlindMode] = usePersistedState<boolean>('isBlindMode', false);
   const [audioLoaded, setAudioLoaded] = useState<boolean>(false);
   const [showHiddenList, setShowHiddenList] = useState(false);
-  const [showLeaveConfirm, setShowLeaveConfirm] = useState(false); // 미저장 콘텐츠 편집 두고 홈 이동 경고
   const [isYouTubeMode, setIsYouTubeMode] = useState(false); // 영상 아티클 진입 시 loadArticle에서 pref 적용
   const [showControls, setShowControls] = usePersistedState<boolean>('showControls', true);
   const [minimalMode, setMinimalMode] = usePersistedState<boolean>('minimalMode', false); // 메인 박스만 표시. 패드 설정(showControls)은 보존
@@ -417,19 +395,6 @@ const AudioLearningScreen: React.FC = () => {
     }
   }, [activeSentenceLocalIdx]);
 
-  // Check if current sentence is saved
-  useEffect(() => {
-    const checkSaved = async () => {
-      if (article && !isCumulative) {
-        const saved = await localDB.isSentenceSaved(article.id, currentIndex);
-        setIsSaved(saved);
-      } else {
-        setIsSaved(false);
-      }
-    };
-    checkSaved();
-  }, [article, currentIndex, isCumulative]);
-
   const videoId = React.useMemo(() => {
     if (!article?.source) return null;
     const match = article.source.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|embed\/|v\/))([^?&#]+)/);
@@ -437,16 +402,18 @@ const AudioLearningScreen: React.FC = () => {
   }, [article?.source]);
 
   // 편집 화면 점프용 — 저장덱/서브덱은 로컬 index로 remap되므로 전체 아티클 index 공간으로 환산
-  const realCurrentIndex = React.useMemo(() => {
-    const params = new URLSearchParams(window.location.search);
-    const sentencesParam = params.get('sentences');
+  const toRealIndex = React.useCallback((local: number) => {
+    const sentencesParam = new URLSearchParams(window.location.search).get('sentences');
     if (sentencesParam) {
       const indices = sentencesParam.split(',').map(Number).filter(n => !isNaN(n)).sort((a, b) => a - b);
-      return indices[currentIndex - 1] ?? currentIndex;
+      return indices[local - 1] ?? local;
     }
-    if (subDeckRange) return subDeckRange.start + currentIndex; // slice(start,end) 로컬 i → start+i
-    return currentIndex;
-  }, [currentIndex, subDeckRange]);
+    if (subDeckRange) return subDeckRange.start + local; // slice(start,end) 로컬 i → start+i
+    return local;
+  }, [subDeckRange]);
+  const realCurrentIndex = toRealIndex(currentIndex);
+  // 저장 여부는 Drive에 저장되는 목록 하나만 본다 — 다른 기기·저장함에서 열어도 같은 표시
+  const isSaved = !!storeArticles.find(a => a.id === id)?.savedSentenceIndices?.includes(realCurrentIndex);
 
   const handleGoEdit = React.useCallback(() => {
     if (!id) return;
@@ -576,13 +543,13 @@ const AudioLearningScreen: React.FC = () => {
     }
     if (target >= 1) {
       setCurrentIndex(target);
-    } else if (playlistNav?.prevId) {
+    } else if (playlistNav?.prev) {
       // 첫 문장에서 ← → 플레이리스트 이전 영상
-      goToPlaylistArticle(playlistNav.prevId, true);
+      goToPlaylistItem(playlistNav.prev, true);
       return;
     }
     debouncedSpeak();
-  }, [article, currentIndex, setCurrentIndex, debouncedSpeak, isCumulative, windowStepMode, windowSize, playlistNav, goToPlaylistArticle]);
+  }, [article, currentIndex, setCurrentIndex, debouncedSpeak, isCumulative, windowStepMode, windowSize, playlistNav, goToPlaylistItem]);
 
   // 진행률 바 클릭 → 해당 위치 문장으로 이동(정지 + 커서 이동). 숨김 문장은 가장 가까운 표시 문장으로.
   const handleProgressJump = React.useCallback((e: React.MouseEvent<HTMLElement>) => {
@@ -626,13 +593,13 @@ const AudioLearningScreen: React.FC = () => {
     }
     if (target <= article.sentences.length && target !== currentIndex) {
       setCurrentIndex(target);
-    } else if (playlistNav?.nextId) {
+    } else if (playlistNav?.next) {
       // 마지막 문장에서 → 한 번 더 → 플레이리스트 다음 영상 (자동 재생)
-      goToPlaylistArticle(playlistNav.nextId, true);
+      goToPlaylistItem(playlistNav.next, true);
       return;
     }
     debouncedSpeak();
-  }, [article, currentIndex, setCurrentIndex, debouncedSpeak, isCumulative, windowStepMode, windowSize, playlistNav, goToPlaylistArticle]);
+  }, [article, currentIndex, setCurrentIndex, debouncedSpeak, isCumulative, windowStepMode, windowSize, playlistNav, goToPlaylistItem]);
 
   const onPlayEnd = React.useCallback(() => {
     setActiveSentenceLocalIdx(-1);
@@ -927,61 +894,46 @@ const AudioLearningScreen: React.FC = () => {
   };
 
   const handleSaveSentence = React.useCallback(async () => {
-    if (!article || isCumulative) return;
-
+    if (!article || !id) return;
     const sentence = article.sentences.find((s) => s.index === currentIndex);
-    if (!sentence) return;
-
-    const savedId = `${article.id}-${currentIndex}`;
     const store = useAppStore.getState();
-    const meta = id ? store.audioArticles.find(a => a.id === id) : undefined;
+    const meta = store.audioArticles.find(a => a.id === id);
+    if (!sentence || !meta) return;
 
-    if (isSaved) {
-      // 토글: 저장 취소
+    const savedId = `${id}-${realCurrentIndex}`;
+    const before = meta.savedSentenceIndices || [];
+    const adding = !before.includes(realCurrentIndex);
+    store.updateSavedSentenceIndices(id, adding ? [...before, realCurrentIndex] : before.filter(i => i !== realCurrentIndex));
+    setNotice(adding ? '저장함에 담았습니다' : '저장함에서 뺐습니다');
+    if (adding) {
+      await localDB.saveSentence({ id: savedId, articleId: id, articleTitle: article.title, sentenceIndex: realCurrentIndex, text: sentence.text, savedAt: new Date() });
+    } else {
       await localDB.deleteSavedSentence(savedId);
-      setIsSaved(false);
-      if (id && meta) {
-        const indices = (meta.savedSentenceIndices || []).filter(i => i !== currentIndex);
-        store.updateSavedSentenceIndices(id, indices);
-      }
-      return;
     }
+  }, [article, currentIndex, realCurrentIndex, id]);
 
-    await localDB.saveSentence({
-      id: savedId,
-      articleId: article.id,
-      articleTitle: article.title,
-      sentenceIndex: currentIndex,
-      text: sentence.text,
-      savedAt: new Date(),
-    });
-    setIsSaved(true);
-    if (id && meta) {
-      const indices = Array.from(new Set([...(meta.savedSentenceIndices || []), currentIndex]));
-      store.updateSavedSentenceIndices(id, indices);
-    }
-  }, [article, isCumulative, currentIndex, isSaved, id]);
-
+  const setSentenceHidden = React.useCallback((localIndex: number, hidden: boolean) => {
+    if (!article || !id) return;
+    setArticle({ ...article, sentences: article.sentences.map(s => (s.index === localIndex ? { ...s, hidden } : s)) });
+    // 저장 문장·나눈 덱 화면은 문장 일부만 들고 있으므로, 저장은 반드시 전체 문장에 반영한다
+    const full = useAppStore.getState().getFullArticle(id);
+    if (!full) return;
+    const real = toRealIndex(localIndex);
+    useAppStore.getState().updateArticleSentences(id, full.sentences.map(s => (s.index === real ? { ...s, hidden } : s)));
+  }, [article, id, toRealIndex]);
   const handleToggleHideSentence = React.useCallback(() => {
-    if (!article || !id) return;
-    const sentence = article.sentences.find((s) => s.index === currentIndex);
-    if (!sentence) return;
+    setSentenceHidden(currentIndex, !article?.sentences.find(s => s.index === currentIndex)?.hidden);
+  }, [setSentenceHidden, currentIndex, article]);
+  const handleUnhideSentence = (localIndex: number) => setSentenceHidden(localIndex, false);
 
-    const updatedSentences = article.sentences.map(s =>
-      s.index === currentIndex ? { ...s, hidden: !s.hidden } : s
-    );
-    setArticle({ ...article, sentences: updatedSentences });
-    useAppStore.getState().updateArticleSentences(id, updatedSentences);
-  }, [article, id, currentIndex]);
-
-  const handleUnhideSentence = React.useCallback((sentenceIndex: number) => {
-    if (!article || !id) return;
-    const updatedSentences = article.sentences.map(s =>
-      s.index === sentenceIndex ? { ...s, hidden: false } : s
-    );
-    setArticle({ ...article, sentences: updatedSentences });
-    useAppStore.getState().updateArticleSentences(id, updatedSentences);
-  }, [article, id]);
+  const handleDeleteDeck = () => {
+    if (!id || !window.confirm('이 영상을 삭제할까요? 학습 기록도 함께 지워지며 되돌릴 수 없습니다.')) return;
+    setSettingsAnchorEl(null);
+    // 화면을 먼저 뜬다 — 목록에서 사라진 뒤 이 화면이 남아 있으면 '찾을 수 없음' 처리와 겹친다
+    if (playlistNav?.next) goToPlaylistItem(playlistNav.next, true);
+    else navigate('/');
+    void saveDirtyArticles({ deleteIds: [id] });
+  };
 
   // Keyboard events
   useEffect(() => {
@@ -991,7 +943,7 @@ const AudioLearningScreen: React.FC = () => {
       // ↑=처음부터 재생, ↓=누적/단일 토글, ←=이전 문장, →=다음, R=처음부터 재생, S=저장 토글
       // ↑도 R처럼 record 모드에선 RecordCompare가 소유 → 중복 재생 방지
       // 설정 입력란에서 숫자를 고치거나 슬라이더를 움직일 때는 단축키를 쓰지 않음
-      if (settingsAnchorEl || showHiddenList || showLeaveConfirm) return;
+      if (settingsAnchorEl || showHiddenList) return;
       if (e.key === 'ArrowUp') { if (recordMode) return; e.preventDefault(); handlePlayFromStart(); return; }
       if (e.key === 'ArrowDown') { e.preventDefault(); handleToggleCumulative(); return; }
       if (e.key === 'ArrowLeft') { e.preventDefault(); handleLeftArrow(); return; }
@@ -1001,6 +953,7 @@ const AudioLearningScreen: React.FC = () => {
       if (e.code === 'KeyR') { if (recordMode) return; e.preventDefault(); handlePlayFromStart(); return; }
       if (e.code === 'KeyM') { e.preventDefault(); setRecordMode(m => !m); return; }
       if (e.code === 'KeyS') { e.preventDefault(); handleSaveSentence(); return; }
+      if (e.code === 'KeyB') { e.preventDefault(); setIsBlindMode(b => !b); return; }
       if (e.code === 'KeyY') { e.preventDefault(); handleToggleYouTubeMode(); return; }
     };
 
@@ -1012,7 +965,7 @@ const AudioLearningScreen: React.FC = () => {
       }
     }, 500);
     return () => { window.removeEventListener('keydown', handleKeyDown); clearInterval(focusInterval); };
-  }, [handleToggleCumulative, handleLeftArrow, handleRightArrow, handleTogglePlay, handlePlayFromStart, handleSaveSentence, handleToggleYouTubeMode, recordMode, settingsAnchorEl, showHiddenList, showLeaveConfirm]);
+  }, [handleToggleCumulative, handleLeftArrow, handleRightArrow, handleTogglePlay, handlePlayFromStart, handleSaveSentence, handleToggleYouTubeMode, recordMode, settingsAnchorEl, showHiddenList, setIsBlindMode]);
 
   // Phase 3: MediaSession — 잠금화면 미디어키(Android). 키보드와 동일 shared handler 공유.
   // prev=이전 문장, next=다음, play/pause=재생정지, stop=저장. (처음부터 재생은 R 키 전용)
@@ -1034,12 +987,12 @@ const AudioLearningScreen: React.FC = () => {
     if (!article || resumeRestoredRef.current || !plainOpenRef.current) return;
     resumeRestoredRef.current = true;
     if (new URLSearchParams(window.location.search).get('sentence')) return; // URL 위치 우선
-    const li = article.lastIndex;
+    const li = Number(sessionStorage.getItem(`pos:${id}`)) || article.lastIndex; // 새로고침 직전 위치 우선
     if (li && li >= 1 && li <= article.sentences.length) {
       setCurrentIndex(li);
       // 모드는 전역 pref 유지 — resume이 단일로 강제하지 않음
     }
-  }, [article, setCurrentIndex]);
+  }, [article, id, setCurrentIndex]);
 
   // 진입 자동재생 — 홈/플레이리스트 어디서 들어와도 현재 문장(resume 위치)부터 자동 재생 (remount당 1회).
   // YouTube는 onReady를 기다림. StrictMode 이중 마운트로 파괴된 player에 호출되면
@@ -1068,7 +1021,10 @@ const AudioLearningScreen: React.FC = () => {
 
   // resume 커서: 현재 학습 위치를 ref로 추적 → exit 시점에 최신값 참조. Save 버튼/dirty와 무관.
   const currentIndexRef = useRef(currentIndex);
-  useEffect(() => { currentIndexRef.current = currentIndex; }, [currentIndex]);
+  useEffect(() => {
+    currentIndexRef.current = currentIndex;
+    if (id && plainOpenRef.current && resumeRestoredRef.current) sessionStorage.setItem(`pos:${id}`, String(currentIndex));
+  }, [currentIndex, id]);
   const sentencesLenRef = useRef(0);
   useEffect(() => { sentencesLenRef.current = article?.sentences.length ?? 0; }, [article]);
 
@@ -1084,13 +1040,14 @@ const AudioLearningScreen: React.FC = () => {
   useEffect(() => {
     return () => {
       if (!(id && plainOpenRef.current && resumeRestoredRef.current)) return;
+      sessionStorage.removeItem(`pos:${id}`);
       void useAppStore.getState().persistLastIndex(id, resumeIndexToPersist());
     };
   }, [id, resumeIndexToPersist]);
 
   // 앱 종료/백그라운드(탭 전환·최소화·닫기) 처리:
   //  - req2: 커서를 index.json에 자동저장(best-effort — 하드 종료 시 async 미완 가능, ponytail 수용).
-  //  - req1: 미저장 콘텐츠 편집 있으면 beforeunload 네이티브 경고(브라우저 제어, 커스텀 다이얼로그 불가).
+  //  - 문장 저장·건너뛰기 등 편집은 appStore 자동 저장이 맡는다.
   useEffect(() => {
     if (!id || !plainOpenRef.current) return;
     const onHide = () => {
@@ -1099,19 +1056,11 @@ const AudioLearningScreen: React.FC = () => {
         void useAppStore.getState().persistLastIndex(id, resumeIndexToPersist());
       }
     };
-    const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (useAppStore.getState().dirtyAudioIds.has(id)) {
-        e.preventDefault();
-        e.returnValue = ''; // 네이티브 "저장 안 함" 경고 트리거
-      }
-    };
     document.addEventListener('visibilitychange', onHide);
     window.addEventListener('pagehide', onHide);
-    window.addEventListener('beforeunload', onBeforeUnload);
     return () => {
       document.removeEventListener('visibilitychange', onHide);
       window.removeEventListener('pagehide', onHide);
-      window.removeEventListener('beforeunload', onBeforeUnload);
     };
   }, [id, resumeIndexToPersist]);
 
@@ -1159,6 +1108,9 @@ const AudioLearningScreen: React.FC = () => {
     }
   }, [videoId, stopYouTubePolling]);
 
+  const ready = !!article && audioLoaded;
+  useEffect(() => { if (ready) titleRef.current?.focus({ preventScroll: true }); }, [ready]); // 낭독기·키보드가 이 화면에서 시작하도록
+
   if (!article || !audioLoaded) {
     return (
       <Box sx={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', minHeight: '100vh', gap: 2 }}>
@@ -1173,7 +1125,6 @@ const AudioLearningScreen: React.FC = () => {
   const progress = (currentIndex / article.sentences.length) * 100;
   const settingsOpen = Boolean(settingsAnchorEl);
   const currentHidden = !!article.sentences.find(s => s.index === currentIndex)?.hidden;
-  const pendingDelete = !!id && pendingDeleteIds.has(id);
 
   return (
     <Box
@@ -1203,7 +1154,7 @@ const AudioLearningScreen: React.FC = () => {
         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
             <IconButton
-              onClick={() => { if (id && dirtyAudioIds.has(id)) setShowLeaveConfirm(true); else navigate('/'); }}
+              onClick={() => navigate('/')}
               color="primary"
               aria-label="홈으로"
             >
@@ -1212,62 +1163,13 @@ const AudioLearningScreen: React.FC = () => {
           </Box>
 
           <Stack direction="row" spacing={0.5} alignItems="center">
-            <IconButton
-              onClick={() => setIsBlindMode(!isBlindMode)}
-              color={isBlindMode ? 'primary' : 'default'}
-              aria-label="글자 가리고 듣기"
-              aria-pressed={isBlindMode}
-              title={isBlindMode ? '글자 보이기' : '글자 가리고 듣기'}
-            >
+            <HeaderButton label="가리기" hint={isBlindMode ? '글자 보이기' : '글자 가리고 듣기'} pressed={isBlindMode} onClick={() => setIsBlindMode(!isBlindMode)}>
               {isBlindMode ? <VisibilityOff /> : <Visibility />}
-            </IconButton>
-            {/* 문장 저장 = 상시 노출. 누적 모드엔 개념 없음 → disabled(span)로 공간 유지 → 레이아웃 안 밀림 */}
-            <Tooltip title={isCumulative ? '한 문장씩 볼 때 저장할 수 있습니다' : (isSaved ? '저장한 문장에서 빼기' : '이 문장 저장')}>
-              <span>
-                <IconButton
-                  onClick={handleSaveSentence}
-                  color={isSaved ? 'primary' : 'default'}
-                  aria-label="이 문장 저장"
-                  aria-pressed={isSaved}
-                  disabled={isCumulative}
-                >
-                  {isSaved ? <Bookmark /> : <BookmarkBorder />}
-                </IconButton>
-              </span>
-            </Tooltip>
-            <Tooltip title="학습 설정">
-              <IconButton onClick={(e) => setSettingsAnchorEl(e.currentTarget)} aria-label="학습 설정">
-                <Settings />
-              </IconButton>
-            </Tooltip>
-            {/* Save = 항상 far-right에 고정 렌더. dirty 없으면 disabled(공간 유지 → 다른 버튼 안 밀림)
-                이 화면에선 현재 아티클 dirty만 반영 — 다른 화면에서 남긴 dirty로 켜지지 않음 */}
-            <Tooltip title="변경사항 저장">
-              <span>
-                <Button
-                  variant="contained"
-                  startIcon={<Save />}
-                  sx={{ visibility: !id || (!dirtyAudioIds.has(id) && !pendingDeleteIds.has(id)) ? 'hidden' : 'visible' }}
-                  onClick={async () => {
-                    const wasDeleting = !!id && pendingDeleteIds.has(id);
-                    if (wasDeleting) {
-                      // 화면을 먼저 뜬다 — saveDirtyArticles가 store에서 현재 영상 제거하면
-                      // 이 화면의 "not-found→홈" 효과가 다음영상 이동과 race. 먼저 떠나 회피.
-                      const nextId = playlistNav?.nextId;
-                      if (nextId) goToPlaylistArticle(nextId, true);   // 플레이리스트 다음 영상
-                      else navigate('/');
-                    }
-                    // store action이라 언마운트돼도 완주 — Drive 삭제 + pendingDeleteIds 클리어
-                    await saveDirtyArticles();
-                  }}
-                  color="warning"
-                  size="small"
-                  disabled={!id || (!dirtyAudioIds.has(id) && !pendingDeleteIds.has(id))}
-                >
-                  저장
-                </Button>
-              </span>
-            </Tooltip>
+            </HeaderButton>
+            <HeaderButton label="저장" hint={isSaved ? '저장한 문장에서 빼기' : '이 문장 저장'} pressed={isSaved} onClick={() => void handleSaveSentence()}>
+              {isSaved ? <Bookmark /> : <BookmarkBorder />}
+            </HeaderButton>
+            <HeaderButton label="설정" hint="학습 설정" onClick={(e) => setSettingsAnchorEl(e.currentTarget)}><Settings /></HeaderButton>
           </Stack>
         </Box>
 
@@ -1276,7 +1178,10 @@ const AudioLearningScreen: React.FC = () => {
           <Typography
             variant="h6"
             component="h1"
+            tabIndex={-1}
+            ref={titleRef}
             sx={{
+              outline: 'none',
               fontSize: { xs: '0.9rem', sm: '1.1rem' },
               overflow: 'hidden',
               textOverflow: 'ellipsis',
@@ -1359,9 +1264,10 @@ const AudioLearningScreen: React.FC = () => {
             )}
             <Button startIcon={<Gamepad />} onClick={() => setShowControls(prev => !prev)}>{showControls ? '재생 버튼 숨기기' : '재생 버튼 보이기'}</Button>
             {/* 앵커(설정 버튼)가 헤더와 함께 사라지므로 팝오버도 같이 닫음 */}
-            <Button startIcon={<Fullscreen />} onClick={() => { setSettingsAnchorEl(null); setMinimalMode(true); }}>문장만 크게 보기</Button>
+            <Button startIcon={<Fullscreen />} onClick={() => { setSettingsAnchorEl(null); setMinimalMode(true); }}>버튼 숨기고 문장만 보기</Button>
           </Stack>
 
+          <TextSizeControl />
           <Typography variant="subtitle2">재생 속도 {playbackRate.toFixed(1)}배</Typography>
           <Slider
             value={playbackRate}
@@ -1410,18 +1316,10 @@ const AudioLearningScreen: React.FC = () => {
             label={<Typography variant="body2">이전·다음을 범위만큼 건너뛰기</Typography>}
             sx={{ mt: 0.5 }}
           />
-          <Button
-            fullWidth
-            size="small"
-            variant={pendingDelete ? 'contained' : 'outlined'}
-            color="error"
-            startIcon={<Delete />}
-            onClick={() => { if (id) deleteAudioArticle(id); }}
-            sx={{ mt: 1.5 }}
-          >
-            {pendingDelete ? '삭제 예정 · 위쪽 저장을 누르면 삭제' : '이 영상 삭제'}
+          <Button fullWidth size="small" variant="outlined" color="error" startIcon={<Delete />} onClick={handleDeleteDeck} sx={{ mt: 1.5 }}>
+            이 영상 삭제
           </Button>
-          <ShortcutHelp items={[['Space', '재생·일시정지'], ['← →', '이전·다음 문장'], ['↑ 또는 R', '처음부터'], ['↓', '한 문장씩·이어서 보기'], ['S', '문장 저장'], ['Y', '영상 보이기·숨기기'], ['M', '녹음 비교']]} />
+          <ShortcutHelp items={[['Space', '재생·일시정지'], ['← →', '이전·다음 문장'], ['↑ 또는 R', '처음부터'], ['↓', '한 문장씩·이어서 보기'], ['S', '문장 저장'], ['B', '글자 가리기'], ['Y', '영상 보이기·숨기기'], ['M', '녹음 비교']]} />
         </Box>
       </Popover>
 
@@ -1448,30 +1346,23 @@ const AudioLearningScreen: React.FC = () => {
       >
         {/* 최소 노출 해제 — 유일하게 남는 버튼. zIndex 2 = 영상 클릭 오버레이(1) 위 */}
         {minimalMode && (
-          <Tooltip title="최소 노출 해제">
-            <IconButton
-              onClick={() => setMinimalMode(false)}
-              size="small"
-              color="primary"
-              sx={{
-                position: 'absolute',
-                top: 4,
-                right: 4,
-                zIndex: 2,
-                backgroundColor: 'rgba(255,255,255,0.7)',
-                '&:hover': { backgroundColor: theme.palette.common.white },
-              }}
-            >
-              <FullscreenExit />
-            </IconButton>
-          </Tooltip>
+          <Button
+            autoFocus
+            variant="outlined"
+            size="small"
+            startIcon={<FullscreenExit />}
+            onClick={() => setMinimalMode(false)}
+            sx={{ position: 'absolute', top: 8, right: 8, zIndex: 2, bgcolor: 'background.paper' }}
+          >
+            버튼 보이기
+          </Button>
         )}
         <CardContent sx={{ p: { xs: 1.5, sm: 2, md: 3 }, flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
           {videoId && (
             <Box sx={{
-              flexShrink: 1, flexGrow: isYouTubeMode ? 1 : 0, mb: isYouTubeMode ? 1 : 0, width: '100%', maxWidth: 640, mx: 'auto', minHeight: 0, position: 'relative',
+              flex: 'none', mb: isYouTubeMode ? 1.5 : 0, width: '100%', maxWidth: 'min(720px, 78dvh)', aspectRatio: '16 / 9', mx: 'auto', position: 'relative',
               // Hidden: 1px iframe keeps YouTube player alive for audio playback
-              ...(isYouTubeMode ? {} : { height: '1px', overflow: 'hidden', position: 'absolute', opacity: 0, pointerEvents: 'none' }),
+              ...(isYouTubeMode ? {} : { height: '1px', aspectRatio: 'auto', overflow: 'hidden', position: 'absolute', opacity: 0, pointerEvents: 'none' }),
               '& > div:first-of-type': { width: '100%', height: '100%' }, '& iframe': { width: '100%', height: '100%', border: 'none' }
             }}>
               <YouTubePlayer
@@ -1520,9 +1411,8 @@ const AudioLearningScreen: React.FC = () => {
           {/* Sentence display container */}
           <Box
             sx={{
-              flex: isYouTubeMode && videoId ? '0 0 auto' : 1,
-              minHeight: isYouTubeMode && videoId ? undefined : 0,
-              maxHeight: isYouTubeMode && videoId ? '40%' : undefined,
+              flex: 1,
+              minHeight: 0,
               overflow: 'hidden',
               position: 'relative',
             }}
@@ -1554,7 +1444,7 @@ const AudioLearningScreen: React.FC = () => {
                       sx={{
                         cursor: 'pointer',
                         py: 0.5,
-                        fontSize: { xs: '1.2rem', sm: '1.35rem', md: '1.5rem' },
+                        fontSize: minimalMode ? { xs: '1.6rem', sm: '2rem', md: '2.4rem' } : { xs: '1.2rem', sm: '1.35rem', md: '1.5rem' },
                         lineHeight: 1.6,
                         textAlign: 'left',
                         wordWrap: 'break-word',
@@ -1567,8 +1457,8 @@ const AudioLearningScreen: React.FC = () => {
                       {words.map((word, wIdx) => {
                         const isActiveWord = isActiveSent && activeWordIdx === wIdx;
                         let color: string;
-                        if (isActiveWord) color = theme.palette.primary.dark;
-                        else if (isBlindMode) color = 'transparent';
+                        if (isBlindMode) color = 'transparent'; // 읽는 자리는 배경으로만 알려 준다
+                        else if (isActiveWord) color = theme.palette.primary.dark;
                         else color = hasActiveAnySent ? '#6d7486' : theme.palette.text.primary; // 재생 중에만 나머지 단어를 흐리게
                         return (
                           <span
@@ -1581,7 +1471,7 @@ const AudioLearningScreen: React.FC = () => {
                               display: 'inline',
                               backgroundColor: isActiveWord ? 'rgba(47,91,215,.14)' : 'transparent',
                               borderRadius: 4,
-                              textShadow: isBlindMode && !isActiveWord ? '0 0 8px rgba(0,0,0,0.3)' : 'none',
+                              textShadow: isBlindMode ? '0 0 8px rgba(0,0,0,0.3)' : 'none',
                               cursor: sent.words?.[wIdx] ? 'pointer' : 'default',
                             }}
                           >
@@ -1644,29 +1534,7 @@ const AudioLearningScreen: React.FC = () => {
         />
       )}
 
-      {/* 미저장 콘텐츠 편집 두고 홈 이동 경고 (req1: 저장 안 하고 나가면 편집 버림) */}
-      <Dialog open={showLeaveConfirm} onClose={() => setShowLeaveConfirm(false)} maxWidth="xs">
-        <DialogTitle>저장하지 않은 편집이 있습니다</DialogTitle>
-        <DialogContent>
-          <Typography>나가면 저장하지 않은 편집(건너뛰기·문장 저장 등)이 사라집니다. 학습 위치는 유지됩니다.</Typography>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setShowLeaveConfirm(false)}>취소</Button>
-          <Button
-            color="error"
-            onClick={() => {
-              setShowLeaveConfirm(false);
-              if (id) {
-                useAppStore.getState().setResumeCursor(id, resumeIndexToPersist());
-                void useAppStore.getState().discardArticleEdits(id);
-              }
-              navigate('/');
-            }}
-          >
-            저장 안 하고 나가기
-          </Button>
-        </DialogActions>
-      </Dialog>
+      <Snackbar open={!!notice} autoHideDuration={2500} onClose={(_, r) => r !== 'clickaway' && setNotice('')} message={notice} sx={{ bottom: { xs: 104, sm: 104 }, pointerEvents: 'none' }} />
 
       {/* Hidden Sentences List */}
       <Dialog open={showHiddenList} onClose={() => setShowHiddenList(false)} maxWidth="sm" fullWidth>
@@ -1705,10 +1573,10 @@ const AudioLearningScreen: React.FC = () => {
         <PlayerBar
           isPlaying={isPlaying}
           isCumulative={isCumulative}
-          canPrev={currentIndex > 1 || !!playlistNav?.prevId}
-          canNext={currentIndex < article.sentences.length || !!playlistNav?.nextId}
-          prevLabel={currentIndex <= 1 && playlistNav?.prevId ? '이전 영상' : undefined}
-          nextLabel={currentIndex >= article.sentences.length && playlistNav?.nextId ? '다음 영상' : undefined}
+          canPrev={currentIndex > 1 || !!playlistNav?.prev}
+          canNext={currentIndex < article.sentences.length || !!playlistNav?.next}
+          prevLabel={currentIndex <= 1 && playlistNav?.prev ? `이전 ${kindLabel(playlistNav.prev)}` : undefined}
+          nextLabel={currentIndex >= article.sentences.length && playlistNav?.next ? `다음 ${kindLabel(playlistNav.next)}` : undefined}
           onPrev={handleLeftArrow}
           onNext={handleRightArrow}
           onToggle={handleTogglePlay}
