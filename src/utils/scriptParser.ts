@@ -16,7 +16,6 @@ export interface ParsedScript {
   timestampsRemoved: boolean;
   translations: number; // 해석으로 붙인 문장 수
   noiseRemoved: boolean; // [Music] 같은 효과음 표시를 지웠다
-  joinedLines: number; // 이어 붙인 줄바꿈 수 — 가사·목록일 수 있어 화면에서 알린다
   noPunctuation: boolean; // 마침표가 없어 말 덩어리로 나눴다 — 화면에서 안내
 }
 
@@ -248,6 +247,7 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
     let l = original;
     const bare = l.trim();
     const before = previous;
+    const above = (src[i - 1] || '').trim(); // 바로 윗줄 (빈 줄이면 '')
     if (bare) previous = bare;
     if (editing) {
       l = bare;
@@ -285,7 +285,9 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
         else { off(shown); return; }
       } else l = quiet.replace(/^\s*>+\s?/, '').replace(KOREAN_TAG, ' ').trim(); // '>>'·'>' = 화자 바뀜·메일 인용
       if (!l) { if (!isSubtitle) breakNext = true; return; }
-      if (isFurniture(l) || (chatStamps >= 2 && CHAT_STAMP.test(l)) || (stripTimes && /^chapter\s+\d+\b/i.test(l) && !endsSentence(l)) || (headerLines >= 2 && EMAIL_HEADER.test(l)) || (/^\d{1,4}$/.test(l) && !/\?["'”’]?$/.test(before))) { off(shown); return; }
+      // 문장이 접히면서 다음 줄로 넘어온 전화번호·날짜·숫자는 본문이다: "text Mike at / 555-0188."
+      const carried = !spoken && !endsSentence(above) && (NEVER_LAST.test(above.split(/\s+/).pop() || '') || /\b(?:call|text|email|visit|see|number)$/i.test(above));
+      if (!carried && (isFurniture(l) || (chatStamps >= 2 && CHAT_STAMP.test(l)) || (stripTimes && /^chapter\s+\d+\b/i.test(l) && !endsSentence(l)) || (headerLines >= 2 && EMAIL_HEADER.test(l)) || (/^\d{1,4}$/.test(l) && !/\?["'”’]?$/.test(before)))) { off(shown); return; }
       if (pagePrefixes >= 2 && PAGE_PREFIX.test(l)) l = l.replace(PAGE_PREFIX, '');
     }
     if (breakNext) blankBreaks++;
@@ -396,7 +398,7 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
       const words = wordsOf(p);
       const from = start;
       start += words.length;
-      if (!unpunctuated && !(spoken && words.length > 25)) return [p];
+      if (!unpunctuated && !((spoken || !endsSentence(p)) && words.length > 25)) return [p];
       const pieces: string[][] = [[]];
       words.forEach((w, k) => { pieces[pieces.length - 1].push(w); if (ends.has(from + k + 1)) pieces.push([]); });
       return segmentWords(pieces.filter(x => x.length).map(x => x.join(' ')));
@@ -440,7 +442,6 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
     timestampsRemoved: spoken,
     translations: drafts.filter(d => d.memo).length,
     noiseRemoved,
-    joinedLines: spoken || editing ? 0 : rows.reduce((n, x) => n + (x.breaks?.length || 0), 0),
     noPunctuation: unpunctuated && !oneLineOneSentence && drafts.length > 1,
   };
 }
@@ -505,6 +506,12 @@ export function rebaseRows(before: PreviewRow[], edited: PreviewRow[], after: Pr
     if (only && to >= 0) { replaced.set(to, [{ ...after[to], off: only.off, from: [to, to] }]); continue; }
     let same = to >= 0;
     for (let k = a; k <= b; k++) if (map[k] !== to + k - a || before[k].text !== after[map[k]]?.text) same = false;
+    const split = a === b && to >= 0 && before[a].breaks?.length === group.length - 1 && !group.some(g => g.off || g.parts);
+    if (!same && split && after[to].breaks?.length === before[a].breaks?.length) {
+      // 줄바꿈대로 나눈 문장의 낱말을 고쳤을 때는 고친 글을 같은 자리에서 다시 나눈다
+      replaced.set(to, splitAtBreaks([after[to]], 0).map(x => ({ ...x, from: [to, to] as [number, number] })));
+      continue;
+    }
     if (!same) { lost++; continue; }
     const shift = (r: PreviewRow): PreviewRow => ({ ...r, from: [r.from![0] + to - a, r.from![1] + to - a], ...(r.parts ? { parts: r.parts.map(shift) } : {}) });
     replaced.set(to, group.map(shift));
@@ -513,6 +520,9 @@ export function rebaseRows(before: PreviewRow[], edited: PreviewRow[], after: Pr
   return { rows: replaced.size ? after.flatMap((r, i) => replaced.get(i) ?? [{ ...r, from: [i, i] as [number, number] }]) : after, lost };
 }
 
+/** 아직 이어 붙어 있는 줄바꿈 수 */
+export const countJoins = (rows: PreviewRow[]) => rows.reduce((n, r) => n + (r.off ? 0 : r.breaks?.length || 0), 0);
+
 /** 미리보기 줄 → 저장할 문장 */
 export function toSentences(rows: PreviewRow[]): SentenceEntry[] {
   return rows.filter(r => !r.off).map((r, i) => ({
@@ -520,6 +530,7 @@ export function toSentences(rows: PreviewRow[]): SentenceEntry[] {
     text: r.text,
     ...(r.memo ? { memo: r.memo } : {}),
     ...(r.speaker ? { speaker: r.speaker } : {}),
+    ...(r.breaks?.length ? { breaks: r.breaks } : {}),
   }));
 }
 

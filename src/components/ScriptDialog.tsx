@@ -4,7 +4,7 @@ import {
   ToggleButtonGroup, Typography, useMediaQuery, useTheme,
 } from '@mui/material';
 import { Article } from '../types';
-import { mapSentences, mergeRows, parseScript, PreviewRow, rebaseRows, splitAtBreaks, splitRow, SplitMode, suggestTitle, toEditableText, toSentences } from '../utils/scriptParser';
+import { countJoins, mapSentences, mergeRows, parseScript, PreviewRow, rebaseRows, splitAtBreaks, splitRow, SplitMode, suggestTitle, toEditableText, toSentences } from '../utils/scriptParser';
 import { localDB } from '../services/database';
 import { newScriptId } from '../utils/scriptSync';
 import { youtubeId, youtubeTitle } from '../utils/youtube';
@@ -81,7 +81,12 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
   );
   // 본문을 건드리지 않았으면 다시 나누지 않는다 — 제목만 고쳤는데 문장 번호가 바뀌면 안 된다
   const untouched = !!article && text === original && mode === 'line';
-  const base: PreviewRow[] = useMemo(() => (untouched ? article!.sentences.map(({ text: t, memo, speaker }) => ({ text: t, memo, speaker })) : parsed.rows), [untouched, article, parsed]);
+  const base: PreviewRow[] = useMemo(() => {
+    if (untouched) return article!.sentences.map(({ text: t, memo, speaker, breaks }) => ({ text: t, memo, speaker, breaks }));
+    if (!article) return parsed.rows;
+    const known = new Map(article.sentences.map(s => [s.text, s.breaks])); // 저장한 대본도 원래 줄바꿈대로 나눌 수 있게
+    return parsed.rows.map(r => (r.breaks || !known.get(r.text) ? r : { ...r, breaks: known.get(r.text) }));
+  }, [untouched, article, parsed]);
   // 글을 고치면 바뀐 줄만 새로 나누고, 손으로 고친 나머지는 그대로 둔다
   const kept = edits[mode];
   const { rows, lost } = useMemo(() => {
@@ -96,6 +101,7 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
     draftRows.current = null;
   }, [open, text, base, mode]);
   const sentences = useMemo(() => toSentences(rows), [rows]);
+  const joins = countJoins(rows);
   const offCount = rows.filter(r => r.off).length;
   const setRows = (next: PreviewRow[]) => { setEdits(prev => ({ ...prev, [mode]: { base, rows: next } })); setSplitting(false); };
   const toggleRow = (i: number) => setRows(rows.map((r, k) => (k === i ? { ...r, off: !r.off } : r)));
@@ -252,7 +258,7 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
         )}
         {!onlyLink && text.trim() && !sentences.length && !edited && <Alert severity="warning">영어 문장을 찾지 못했습니다.</Alert>}
         {ready && !untouched && parsed.noPunctuation && (
-          <Alert severity="info">마침표가 없는 글이라 말이 이어지는 자리에서 나눴습니다. 어색한 곳은 아래에서 그 문장을 눌러 나누거나 합칠 수 있습니다.</Alert>
+          <Alert severity="info">마침표가 없는 글이라 말이 이어지는 자리에서 나눴습니다. 어색한 곳은 아래에서 그 문장을 눌러 ‘줄바꿈대로 나누기’, ‘나누기’, ‘앞 문장과 합치기’로 고칠 수 있습니다.</Alert>
         )}
         {error && <Alert severity="error">{error}</Alert>}
 
@@ -283,7 +289,8 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
               </Box>
               <Typography variant="caption" color="text.secondary" component="p" sx={{ mb: 0.5 }}>
                 문장을 누르면 나누거나 합칠 수 있습니다.{offCount > 0 && ' 줄 그은 글은 학습에서 빠집니다. 저장하기 전에 ‘넣기’로 되살릴 수 있습니다.'}
-                {mode === 'auto' && !untouched && parsed.joinedLines > 0 && ` 줄바꿈 ${parsed.joinedLines}곳은 이어진 문장으로 보고 합쳤습니다. 잘못 붙은 문장은 눌러서 ‘줄바꿈대로 나누기’로, 전체가 가사나 목록이면 ‘한 줄에 한 문장’으로 바꾸세요.`}
+                {joins > 0 && !parsed.timestampsRemoved && ` ↵ ${joins}곳은 줄바꿈을 이어 붙인 자리입니다. 잘못 붙었으면 ‘줄바꿈대로 나누기’로${article ? '' : ', 가사나 목록이면 ‘한 줄에 한 문장’으로'} 고치세요.`}
+                {joins > 0 && parsed.timestampsRemoved && ' ↵는 자막 줄이 바뀌던 자리입니다. 문장을 누르면 ‘줄바꿈대로 나누기’로 나눌 수 있습니다.'}
                 {lost > 0 && ' 글을 바꾼 자리의 문장은 새로 나눴습니다.'}
               </Typography>
               <Box component="ul" ref={listRef} sx={{ m: 0, p: 1, listStyle: 'none', maxHeight: { xs: 280, sm: 'max(200px, 34dvh)' }, overflowY: 'auto', border: 1, borderColor: 'divider', borderRadius: 1 }}>
@@ -310,7 +317,7 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
                             sx={{ flex: 1, minWidth: 0, display: 'block', textAlign: 'left', py: 0.5, borderRadius: 0.5 }}
                           >
                             {r.speaker && <Typography variant="caption" color="primary" component="span" sx={{ display: 'block', fontWeight: 700 }}>{r.speaker}</Typography>}
-                            <Typography variant="body2" component="span" sx={{ display: 'block', ...(r.off ? { textDecoration: 'line-through', color: 'text.secondary' } : {}) }}>{r.text}</Typography>
+                            <Typography variant="body2" component="span" sx={{ display: 'block', ...(r.off ? { textDecoration: 'line-through', color: 'text.secondary' } : {}) }}>{r.breaks?.length && !r.off ? r.text.split(/\s+/).map((w, k) => <React.Fragment key={k}>{k > 0 && ' '}{r.breaks!.includes(k) && <Box component="span" aria-hidden sx={{ color: 'text.secondary', fontSize: '0.8em' }}>↵ </Box>}{w}</React.Fragment>) : r.text}</Typography>
                             {r.memo && <Typography variant="caption" color="text.secondary" component="span" sx={{ display: 'block' }}>{r.memo}</Typography>}
                           </ButtonBase>
                         )}

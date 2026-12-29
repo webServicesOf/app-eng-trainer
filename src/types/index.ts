@@ -39,6 +39,7 @@ export interface SentenceEntry {
   words?: WordTimestamp[]; // Whisper word-level timestamps (optional)
   memo?: string; // 해석·메모
   speaker?: string; // 대화 대본의 화자
+  breaks?: number[]; // 붙여넣은 글에서 줄이 바뀌던 자리(몇 번째 낱말 앞)
   hidden?: boolean; // 학습 모드에서 숨김 처리
 }
 

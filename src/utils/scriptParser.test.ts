@@ -1,4 +1,4 @@
-import { parseScript, splitAtBreaks, mapSentences, splitSentences, suggestTitle, toEditableText, mergeRows, rebaseRows, splitRow } from './scriptParser';
+import { countJoins, parseScript, splitAtBreaks, mapSentences, splitSentences, suggestTitle, toEditableText, mergeRows, rebaseRows, splitRow } from './scriptParser';
 
 const texts = (raw: string, mode?: 'auto' | 'line') => parseScript(raw, mode).sentences.map(s => s.text);
 
@@ -270,7 +270,7 @@ test('가사 머리말이 있으면 줄마다 나누고, 이어 붙인 줄은 �
     .toEqual(['Mama said, "Slow down."', 'i never do', 'running red lights, chasing you', "but who's counting?", 'not me,', 'not tonight.', 'see ya']);
   const order = parseScript('Just to confirm, your order will be ready on\nFriday afternoon. I will ask my brother\nMichael to drop it off at your office on\nMain Street around 3 p.m. if that works.\n\nYour order\n2 chocolate cakes\na dozen croissants\none sourdough loaf');
   expect(order.sentences.map(q => q.text)).toEqual(['Just to confirm, your order will be ready on Friday afternoon.', 'I will ask my brother Michael to drop it off at your office on Main Street around 3 p.m. if that works.', 'Your order', '2 chocolate cakes', 'a dozen croissants', 'one sourdough loaf']);
-  expect(order.joinedLines).toBe(3);
+  expect(countJoins(order.rows)).toBe(3);
   expect(parseScript('across from  ~의 맞은편\nlook for ~을 찾다').sentences.map(q => [q.text, q.memo])).toEqual([['across from', '~의 맞은편'], ['look for', '~을 찾다']]);
 });
 
@@ -282,7 +282,21 @@ test('접힌 줄의 단서와 줄바꿈대로 나누기', () => {
     .toEqual(['next to', 'between A and B', 'free on', 'how about', 'Sorry, I have to visit my grandmother in Daegu.', 'How about Sunday?', 'Great.', 'See you then.']);
   const order = parseScript('Just to confirm, your order will be ready on\nFriday afternoon. I will ask my brother\nMichael to drop it off at your office.\n\nLet me know if you want to add anything else\nThanks\nMin');
   expect(order.sentences.map(q => q.text)).toEqual(['Just to confirm, your order will be ready on Friday afternoon.', 'I will ask my brother Michael to drop it off at your office.', 'Let me know if you want to add anything else', 'Thanks', 'Min']);
-  expect(parseScript('Skywatchers may see a\nbright comet this week.\n"What a chance," Dr.\nPatel said.').joinedLines).toBe(2);
+  expect(countJoins(parseScript('Skywatchers may see a\nbright comet this week.\n"What a chance," Dr.\nPatel said.').rows)).toBe(2);
   const { rows } = parseScript('Mama said, "Slow down."\ni never do\nrunning red lights, chasing you\nbut who\'s counting?');
   expect(splitAtBreaks(rows, 1).map(q => q.text)).toEqual(['Mama said, "Slow down."', 'i never do', 'running red lights, chasing you', "but who's counting?"]);
+});
+
+test('접혀 넘어온 전화번호, 섞인 자막, 나눈 뒤의 수정', () => {
+  expect(shown('For urgent orders, text Mike at\n555-0188.')).toEqual(['For urgent orders, text Mike at 555-0188.']);
+  expect(shown('See you soon.\nMike\n010-1234-5678')).toContain('~010-1234-5678');
+  const mixed = texts('I think online classes are useful. You can replay them.\nso um like i said before the main thing is time because you dont have to commute and you can study at home in your pajamas which is honestly great\nThat\'s why I prefer them.\nThank you.');
+  expect(mixed.slice(-2)).toEqual(["That's why I prefer them.", 'Thank you.']);
+  expect(Math.max(...mixed.map(q => q.split(' ').length))).toBeLessThanOrEqual(20);
+  const before = parseScript('We are done.\nThe database was slow and\nthe team checked it until\nit recovered.').rows;
+  const after = parseScript('We are done.\nThe database was slow and\nthe team checked it until\nit came back.').rows;
+  const split = splitAtBreaks(before, 1);
+  expect(countJoins(before)).toBe(2);
+  expect(countJoins(split)).toBe(0);
+  expect(rebaseRows(before, split, after)).toMatchObject({ lost: 0, rows: [{ text: 'We are done.' }, { text: 'The database was slow and' }, { text: 'the team checked it until' }, { text: 'it came back.' }] });
 });
