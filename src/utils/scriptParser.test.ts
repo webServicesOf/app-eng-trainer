@@ -247,3 +247,20 @@ test('한글 줄을 앞 문장과 합치면 해석이 되고, 뺀 줄은 두 번
   const after = [...base.slice(0, 3), { text: 'Bye for now.' }];
   expect(rebaseRows(base, back, after).rows.map(q => q.text)).toEqual(after.map(q => q.text));
 });
+
+test('접힌 줄은 잇고, 가사·목록·일정은 줄마다 나눈다 (한쪽을 고치다 다른 쪽을 깨지 않기)', () => {
+  const schedule = ['Here is the schedule:', 'May 3 - arrive in Seoul', 'May 5 - play golf', 'May 9 - fly home'];
+  expect(texts(`My knee is much\nbetter now, so I can walk for an hour without any\nproblem.\n${schedule.join('\n')}`))
+    .toEqual(['My knee is much better now, so I can walk for an hour without any problem.', ...schedule]);
+  expect(texts("Welcome to our shop. We are glad that you\ncame today.\n\nToday's specials\ngarlic bread\ntomato soup with basil\niced lemon tea\n\nPlease ask our staff if you have any\nfood allergies."))
+    .toEqual(['Welcome to our shop.', 'We are glad that you came today.', "Today's specials", 'garlic bread', 'tomato soup with basil', 'iced lemon tea', 'Please ask our staff if you have any food allergies.']);
+  expect(texts("woah, woah\nDon't you know? I tried.\nwe drove all night to the sea\nand never said a word\n\nWhat if we stay?\nwhat if we stay\nstay, stay, stay!\nradio's playing our song.\nuntil the battery dies"))
+    .toEqual(['woah, woah', "Don't you know?", 'I tried.', 'we drove all night to the sea', 'and never said a word', 'What if we stay?', 'what if we stay', 'stay, stay, stay!', "radio's playing our song.", 'until the battery dies']);
+  expect(texts("0:00\nHi, I'm Jo.\n0:16\nThree things to try:\ngo twice a week\npack your bag at night\n0:22\nstop after forty minutes\n0:26\nI did this for a year and, honestly, it\n0:30\nworked better than any program I paid for."))
+    .toEqual(["Hi, I'm Jo.", 'Three things to try:', 'go twice a week', 'pack your bag at night', 'stop after forty minutes', 'I did this for a year and, honestly, it worked better than any program I paid for.']);
+});
+
+test('해석 앞 화살표를 남기지 않는다', () => {
+  expect(parseScript('It takes 5 min. ▶ 5분 걸려요\nHalf off today.\n→ 50% 할인').sentences.map(q => [q.text, q.memo])).toEqual([['It takes 5 min.', '5분 걸려요'], ['Half off today.', '50% 할인']]);
+  expect(texts('We went hiking Mt. Halla.')).toEqual(['We went hiking Mt. Halla.']);
+});

@@ -57,7 +57,7 @@ const ABBREVIATIONS = new Set([
   'mr', 'mrs', 'ms', 'dr', 'prof', 'sr', 'jr', 'st', 'vs', 'etc', 'e.g', 'i.e', 'inc', 'ltd', 'co', 'corp',
   'no', 'vol', 'fig', 'approx', 'dept', 'est', 'gen', 'gov', 'sen', 'rep', 'jan', 'feb', 'mar', 'apr', 'jun',
   'jul', 'aug', 'sep', 'sept', 'oct', 'nov', 'dec', 'a.m', 'p.m', 'ph.d',
-  'hr', 'hrs', 'min', 'mins', 'sec', 'secs', 'lb', 'lbs', 'oz', 'ft', 'rm', 'apt',
+  'hr', 'hrs', 'min', 'mins', 'sec', 'secs', 'lb', 'lbs', 'oz', 'ft', 'rm', 'apt', 'mt',
 ]);
 // 'no.'·'mar.'처럼 일반 단어이기도 한 약어 — 뒤에 숫자가 올 때만 약어로 본다
 const NUMERIC_ABBREVIATIONS = new Set(['no', 'mar', 'fig', 'vol', 'co', 'rep', 'gen', 'est', 'dec', 'jun', 'sep']);
@@ -140,6 +140,7 @@ function segmentWords(lines: string[]): string[] {
     if (/^me$/i.test(a) && /^let$/i.test(words[i - 2] || '')) cost += 6; // let me | see
     if (NEVER_LAST.test(a) && !(/^you$/i.test(a) && starts)) cost += 6;
     if (CONTINUES.test(b)) cost += 3;
+    if (/^(?:it|this|that|there)$/i.test(a) && (/,$/.test(words[i - 2] || '') || CLAUSE_START.test(words[i - 2] || ''))) cost += 6; // honestly, it | worked
     if (SUBJECT_START.test(b) && !atEnd && words.slice(Math.max(0, i - 3), i).some(w => /^the$/i.test(w))) cost += 4; // the first thing | you want
     return cost;
   };
@@ -165,7 +166,7 @@ function splitTranslation(l: string): { en: string; ko: string } | null {
   const vocab = l.match(/^([A-Za-z][A-Za-z'’-]*(?: [A-Za-z'’-]+)?)\s+([가-힣][가-힣\s,~]*)$/);
   if (vocab && !/^(?:i|you|we|he|she|they)\b/i.test(vocab[1])) return { en: vocab[1], ko: vocab[2].trim() };
   // 화살표는 늘 영어와 해석을 가르는 기호다: "Half off today. → 50% 할인"
-  const arrow = l.split(/\s*(?:→|⇒|➡️?|=>|->)\s*/).filter(Boolean);
+  const arrow = l.split(/\s*(?:→|⇒|➡️?|▶️?|=>|->)\s*/).filter(Boolean);
   if (arrow.length === 2 && HANGUL.test(arrow[0]) !== HANGUL.test(arrow[1])) {
     const [ko, en] = HANGUL.test(arrow[0]) ? arrow : [arrow[1], arrow[0]];
     if (isKorean(ko) && /[A-Za-z]{2}/.test(en)) return { en, ko: clean(ko) };
@@ -182,6 +183,7 @@ function splitTranslation(l: string): { en: string; ko: string } | null {
   return null;
 }
 const HANGUL_G = /[가-힣]/g;
+const ARROW_HEAD = /^[\s→⇒➡▶\ufe0f=>:-]+/; // 해석 줄 머리의 화살표
 
 interface Line { text: string; kind: 'en' | 'ko' | 'off'; breakBefore: boolean; speaker?: string }
 
@@ -315,12 +317,35 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
   const oneLineOneSentence = mode === 'line' || (unpunctuated && (linesLookWhole || looksLikeVerse));
   const separateLines = english.length >= 4 && english.filter(l => /^["'“‘(]?[A-Z0-9]/.test(l.text)).length >= english.length * 0.9; // 접힌 산문이라면 소문자로 시작하는 줄이 섞인다
   const widest = Math.max(0, ...english.map(l => l.text.length));
-  // 문자 메시지·가사처럼 일부러 줄을 바꾼 글: 마침표 없이 끝난 줄 다음이 대문자로 시작하거나, 마침표가 아주 드물다
+  // 줄바꿈이 일부러 한 것인지 폭 때문에 접힌 것인지는 줄마다 따진다
   const openPairs = lines.slice(1).map((l, i) => [lines[i], l]).filter(([a, b]) => a.kind === 'en' && b.kind === 'en' && !b.breakBefore && !endsSentence(a.text));
-  const midPhrase = english.filter(l => NEVER_LAST.test(l.text.split(/\s+/).pop() || '')).length;
-  const brokenByHand = !spoken && english.length >= 4 && average <= 12 && midPhrase <= english.length * 0.2
-    && ((openPairs.length >= 3 && openPairs.filter(([, b]) => /^["'“‘(]?[A-Z0-9]/.test(b.text)).length >= openPairs.length * 0.6)
-      || (average <= 9 && terminals <= english.length * 0.25));
+  const startsUpper = (t: string) => /^["'“‘(]?[A-Z0-9]/.test(t);
+  const midPhrase = (ls: Line[]) => ls.filter(l => NEVER_LAST.test(l.text.split(/\s+/).pop() || '')).length;
+  // 문자 메시지·일정: 마침표 없이 끝난 줄 다음이 대부분 대문자로 시작한다 → 대문자로 시작하는 줄만 새 문장
+  const upperBreaks = !spoken && openPairs.length >= 3 && midPhrase(english) <= english.length * 0.2
+    && openPairs.filter(([, b]) => startsUpper(b.text)).length >= openPairs.length * 0.6;
+  // 가사: 산문이라면 대문자로 시작할 자리(빈 줄·마침표 다음)가 소문자로 시작한다 → 모든 줄이 새 문장
+  const heads = lines.filter((l, i) => l.kind === 'en' && hasEnglish(l.text) && (!i || l.breakBefore || lines[i - 1].kind !== 'en' || endsSentence(lines[i - 1].text)));
+  const verse = !spoken && english.length >= 4 && average <= 9 && heads.filter(l => startsLower(l.text)).length >= Math.max(2, heads.length * 0.4);
+  // 빈 줄로 둘러싸인 목록·메뉴: 짧은 줄이 셋 이상이고 마침표가 하나도 없다
+  const listed = new Set<Line>();
+  if (!spoken) {
+    let block: Line[] = [];
+    const close = () => {
+      if (block.length >= 3 && block.every(l => !endsSentence(l.text) && !/,$/.test(l.text) && wordsOf(l.text).length <= 6) && midPhrase(block) === 0) block.forEach(l => listed.add(l));
+      block = [];
+    };
+    lines.forEach(l => { if (l.kind !== 'en' || l.breakBefore) close(); if (l.kind === 'en') block.push(l); });
+    close();
+  } else {
+    // 자막 속 목록: "Three things to try:" 다음의 짧은 줄들
+    lines.forEach((l, i) => {
+      if (l.kind !== 'en' || !/:$/.test(l.text)) return;
+      let j = i + 1;
+      while (lines[j]?.kind === 'en' && wordsOf(lines[j].text).length <= 5 && !endsSentence(lines[j].text) && !midPhrase([lines[j]])) j++;
+      if (j - i > 2) for (let k = i + 1; k <= j; k++) if (lines[k]) lines[k].breakBefore = true;
+    });
+  }
 
   /** 앞줄과 이어진 글인지. 폭에 맞춰 접힌 줄만 잇고, 따로 쓴 줄(제목·사진 설명·낱말)은 나눈다 */
   const continues = (prev: string, next: string) => {
@@ -331,7 +356,8 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
       const abbreviation = /\.$/.test(prev) && (ABBREVIATIONS.has(word) || INITIALISM.test(word));
       return abbreviation && (startsLower(next) || !MAY_END_SENTENCE.has(word));
     }
-    if (brokenByHand) return NEVER_LAST.test(last) || /[,;–—-]$/.test(prev) || CONTINUES.test(next.split(/\s+/)[0]);
+    if (verse) return NEVER_LAST.test(last);
+    if (upperBreaks && startsUpper(next)) return NEVER_LAST.test(last) || /[,;–—-]$/.test(prev);
     if (spoken || unpunctuated || startsLower(next) || NEVER_LAST.test(last) || /[,;–—-]$/.test(prev)) return true;
     // 폭 때문에 접힌 줄이라면 다음 줄 첫 낱말이 앞줄에 들어갈 자리가 없었어야 한다
     return !separateLines && widest >= 28 && prev.length + 1 + next.split(/\s+/)[0].length > widest * 0.92;
@@ -367,8 +393,9 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
     if (l.kind === 'off') { flush(); rows.push({ text: l.text, off: true }); continue; }
     if (l.kind === 'ko') {
       flush();
-      const block = [l.text];
-      while (lines[i + 1]?.kind === 'ko') block.push(lines[++i].text);
+      const unmark = (t: string) => t.replace(ARROW_HEAD, '');
+      const block = [unmark(l.text)];
+      while (lines[i + 1]?.kind === 'ko') block.push(unmark(lines[++i].text));
       const targets = drafts.slice(blockStart);
       if (!targets.length) { block.forEach(text => rows.push({ text, off: true })); continue; } // 영어보다 먼저 나온 한글(제목·설명)
       const byLine = block.length === targets.length ? block : splitSentences(block.join(' '));
@@ -378,7 +405,7 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
       continue;
     }
     if (oneLineOneSentence) { add({ text: l.text.replace(/\s+/g, ' '), speaker: l.speaker }); continue; }
-    if (l.breakBefore || (paragraph.length && !continues(paragraph[paragraph.length - 1], l.text))) flush();
+    if (l.breakBefore || listed.has(l) || (paragraph.length && !continues(paragraph[paragraph.length - 1], l.text))) flush();
     if (!paragraph.length) paragraphSpeaker = l.speaker;
     paragraph.push(l.text);
   }
@@ -399,7 +426,7 @@ const isTranslation = (r: PreviewRow, rows: PreviewRow[]) => isKorean(r.text) &&
 const joinRows = (rows: PreviewRow[]): PreviewRow => (rows.length === 1 ? rows[0] : {
   ...rows[0],
   text: rows.filter(r => !isTranslation(r, rows)).map(r => r.text).join(' '),
-  memo: rows.map(r => (isTranslation(r, rows) ? r.text.replace(/^[\s→⇒➡\ufe0f=>:-]+/, '') : r.memo)).filter(Boolean).join(' ') || undefined,
+  memo: rows.map(r => (isTranslation(r, rows) ? r.text.replace(ARROW_HEAD, '') : r.memo)).filter(Boolean).join(' ') || undefined,
   from: [rows[0].from![0], rows[rows.length - 1].from![1]],
   parts: rows,
 });
