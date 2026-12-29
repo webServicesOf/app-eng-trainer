@@ -652,3 +652,12 @@ test('"낱말 | 낱말" 해석은 남기고, 되살린 한글 줄은 앞 문장�
   expect(toSentences(mergeRows(signed.map(r => ({ ...r, off: false })), 0, 1))).toEqual([expect.objectContaining({ text: 'Please check the schedule.', memo: '김지수 | 원장' })]);
   expect(parseScript('On Friday I swim.\n금요일에는 수영해요\n\nMina Kim | Grade 5').rows.filter(r => r.off).map(r => r.text)).toEqual(['Mina Kim | Grade 5']);
 });
+
+test('"낱말 | 낱말" 짝으로 끝나는 글에서는 서명 줄만 뺀다', () => {
+  const off = (t: string) => parseScript(t).rows.filter(r => r.off).map(r => r.text);
+  const menu = 'Please choose your lunch\n점심을 골라\nSoup | Salad\n수프 | 샐러드\nTea | Coffee\n차 | 커피';
+  expect(off(menu)).toEqual([]);
+  expect(off(menu + '\n\n박선희 | 요리 강사')).toEqual(['박선희 | 요리 강사']);
+  expect(off('This is a dog.\n개 | 동물\nThis is a rose.\n장미 | 식물\n\n서준 엄마 | 학부모')).toEqual(['서준 엄마 | 학부모']);
+  expect(off('Dear parents,\nPlease check the schedule.\n일정을 확인하세요.\nBest,\n김지수 | 원장')).toEqual(['김지수 | 원장']);
+});

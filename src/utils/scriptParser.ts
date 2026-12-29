@@ -79,7 +79,7 @@ const SENTENCE_STARTER = /^["'“‘(]?(?:The|An?|It|He|She|We|They|I|You|My|Our
 // 문장 가운데서는 대문자로 쓰지 않는 낱말 — 앞줄에 마침표가 없어도 새 문장이다
 const KOREAN_ADDRESS = /[가-힣]+(?:로|길|동|읍|면)\s*\d|\d+\s*(?:층|호|번지)|(?:시|도)\s+[가-힣]+(?:구|군|시)(?:\s|$)/;
 /** 한글 서명이라는 단서: "김민수 드림", "김지수 원장", "김민준 아빠", "행복아파트 101동" */
-const SIGN_OFF = /(?:드림|올림|배상)$|^[가-힣]{2,4}\s*\|\s*[가-힣][가-힣\s]{1,14}$|^(?:주식회사|\(주\))|주식회사$/;
+const SIGN_OFF = /(?:드림|올림|배상)$|^[가-힣]{2,4}(?:\s[가-힣]{2,4})?\s*\|\s*[가-힣][가-힣\s]{1,14}$|^(?:주식회사|\(주\))|주식회사$/;
 const KOREAN_SIGN = new RegExp(`${SIGN_OFF.source}|\\d+\\s*(?:동|호|반)$|^사랑하는\\s|^[가-힣]{2,4}\\s(?:엄마|아빠|어머니|아버지|학부모|선생님|교사|강사|원장|실장|팀장|과장|차장|부장|대리|사원|매니저|대표|기자|교수)$`);
 const KOREAN_ORG = /(?:학원|회사|병원|학교|대학교|도서관|교회|센터|은행|베이커리|아파트|팀|부|과|점)$/;
 const CLOSING = /^(?:thanks|many thanks|thank you|yours|yours truly|yours sincerely|sincerely yours|best|best wishes|regards|(?:with )?(?:(?:my|our) )?(?:kind(?:est)?|best|warm(?:est)?|many) (?:regards|thanks)|(?:with|lots of|much) (?:love|thanks|gratitude)|all the best|respectfully|yours faithfully|sincerely|cheers|love)[.!]?$/i; // 편지 맺음말
@@ -642,6 +642,13 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
     // 빈 줄 뒤의 덩어리가 연락처까지 갖췄으면 영어 이름부터, 아니면 한글 단서가 있는 줄부터
     let from = blank >= at - 1 && blank > 0 && block.length >= 2 && block.length <= 8 && block.some(l => CONTACT.test(l)) ? blank + 1
       : lines.findIndex((l, i) => i >= at && isKorean(l) && (isClue(l) || KOREAN_ORG.test(l)));
+    // 해석이 달린 글에서 영어 줄 바로 아래의 "낱말 | 낱말"은 해석이다. 맺음말 아래라면 서명이다
+    const isMeaning = (at2: number) => at2 > 0 && /^[가-힣]{1,6}\s*\|/.test(lines[at2]) && !!lines[at2 - 1] && !isKorean(lines[at2 - 1]) && !CLOSING.test(lines[at2 - 1].replace(/[,.!]$/, '')) 
+      && (lines.slice(0, at2).some(l => isKorean(l)) || lines.some((l, i) => i > at2 + 1 && /^[가-힣]+\s*\|/.test(l) && !!lines[i - 1] && !isKorean(lines[i - 1])));
+    while (from >= 0 && isMeaning(from)) { // 그 아래에 서명이 더 있으면 거기부터 뺀다
+      const seen = from;
+      from = lines.findIndex((l, i) => i > seen && isKorean(l) && (isClue(l) || KOREAN_ORG.test(l)));
+    }
     // 본문에는 해석이 하나도 없는데 끝에만 짧은 한글 줄이 있으면("행복베이커리 사장 김민수") 해석이 아니라 서명이다. 문장을 옮긴 말투나 줄 수가 맞는 해석은 남긴다
     const firstKorean = lines.findIndex(l => isKorean(l));
     const ending = firstKorean < 0 ? [] : lines.slice(firstKorean).filter(Boolean);
@@ -674,9 +681,7 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
     const translated = body.some(l => isKorean(l));
     const sure = tail.some(l => isPlace(l) || SIGN_OFF.test(l));
     // 해석을 단 글에서 영어 줄 바로 아래의 한 줄은 해석일 수 있다
-    // "My dad is a cook. / 아빠 | 요리사": 해석이 달린 글에서 영어 줄 바로 아래의 "낱말 | 낱말"은 해석이다
-    const meaning = tail.length === 1 && /^[가-힣]{2,4}\s*\|/.test(tail[0]) && translated && !isKorean(last) && !!lines[from - 1];
-    const signs = !meaning && ((loneLabel && from <= firstKorean) || ((afterKorean || apart) && from === blank + 1) || trailing || spare || card || (tail.some(isClue) && (sure || (translated ? isKorean(last) : tail.length >= 2 || body.length >= 2))));
+    const signs = (loneLabel && from <= firstKorean) || ((afterKorean || apart) && from === blank + 1) || trailing || spare || card || (tail.some(isClue) && (sure || (translated ? isKorean(last) : tail.length >= 2 || body.length >= 2)));
     if (signs && tail.length <= 8 && (spare || card || body.some(l => /[.!?,]$/.test(l)))) tailFrom = from;
   }
 

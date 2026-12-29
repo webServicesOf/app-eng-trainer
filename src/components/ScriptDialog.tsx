@@ -59,6 +59,7 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
   });
   const [selected, setSelected] = useState(-1);
   const [splitting, setSplitting] = useState(false);
+  const [restoredAt, setRestoredAt] = useState<{ row: number; rows: PreviewRow[] } | null>(null); // 한글 줄을 해석으로 되살리기 전의 상태
   const [moving, setMoving] = useState(false); // 문장이 시작될 낱말을 앞 문장까지 펼쳐 고르는 중
   const draftRows = useRef<PreviewRow[] | null>(null); // 되살릴 초안의 미리보기 편집
   const [restored, setRestored] = useState(false);
@@ -125,7 +126,7 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
   const sentences = useMemo(() => toSentences(rows), [rows]);
   const joins = countJoins(rows);
   const offCount = rows.filter(r => r.off).length;
-  const setRows = (next: PreviewRow[]) => { setEdits(prev => ({ ...prev, [mode]: { base, rows: next } })); setSplitting(false); setMoving(false); };
+  const setRows = (next: PreviewRow[]) => { setEdits(prev => ({ ...prev, [mode]: { base, rows: next } })); setSplitting(false); setMoving(false); setRestoredAt(null); };
   const formOf = (w: HyphenWord) => flips[w.hyphen] || defaultForm(w);
   const flipWord = (w: HyphenWord) => {
     const [from, to] = [wordAs(w, formOf(w)), wordAs(w, nextForm(w, formOf(w)))];
@@ -141,6 +142,7 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
     if (rows[i].off && k >= 0 && /[가-힣]/.test(rows[i].text) && !/[A-Za-z]{2,}/.test(rows[i].text)) {
       focusNext.current = `row-${k}`;
       setRows(mergeRows(next, k, i));
+      setRestoredAt({ row: k, rows });
       setSelected(k);
     } else setRows(next);
   };
@@ -191,7 +193,7 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
     return () => { cancelled = true; };
   }, [open, article, source]);
 
-  useEffect(() => { setSelected(-1); setSplitting(false); setMoving(false); setOnlyOff(false); }, [text, mode]);
+  useEffect(() => { setSelected(-1); setSplitting(false); setMoving(false); setRestoredAt(null); setOnlyOff(false); }, [text, mode]);
   useEffect(() => { if (!offCount) setOnlyOff(false); }, [offCount]); // 뺀 줄이 없어지면 모아 보기도 끝낸다
   useEffect(() => {
     if (!open) return;
@@ -408,6 +410,7 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
                             </>
                           ) : (
                             <>
+                              {restoredAt?.row === i && <Button size="small" variant="contained" disableElevation onClick={() => { focusNext.current = `row-${i}`; setRows(restoredAt.rows); }}>해석 다시 빼기</Button>}
                               <Button size="small" variant="outlined" disabled={r.text.split(/\s+/).length < 2} onClick={() => { focusNext.current = 'word'; setSplitting(true); }}>나누기</Button>
                               {!!r.breaks?.length && <Button size="small" variant="outlined" onClick={() => splitLines(i)}>줄바꿈대로 나누기</Button>}
                               <Button size="small" variant="outlined" disabled={previousOn(i) < 0} onClick={() => mergeRow(i)}>앞 문장과 합치기</Button>
