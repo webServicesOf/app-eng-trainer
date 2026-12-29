@@ -7,6 +7,7 @@ export class GoogleCloudTTSService {
   private currentAudio: HTMLAudioElement | null = null;
   private highlightCallback: ((charIndex: number, charLength: number) => void) | null = null;
   private rate: number = 1.0;
+  private requestId = 0; // stop() 이후 도착한 합성 결과를 버리기 위한 번호
 
   constructor() {
     // localStorage에서 API 키 가져오기
@@ -62,6 +63,7 @@ export class GoogleCloudTTSService {
     }
 
     this.stop();
+    const request = this.requestId;
 
     try {
       // Determine text to synthesize
@@ -77,6 +79,7 @@ export class GoogleCloudTTSService {
 
       // 1. Google Cloud TTS API with timepoints
       const { audioContent, timepoints } = await this.synthesizeSpeechWithTimepoints(textToSpeak);
+      if (request !== this.requestId) return; // 기다리는 사이 정지·이동함
 
       // 2. Audio setup
       const audioBlob = this._base64ToBlob(audioContent, 'audio/mpeg');
@@ -103,8 +106,9 @@ export class GoogleCloudTTSService {
       }
 
       // 5. Play
-      this.currentAudio.play();
+      await this.currentAudio.play();
     } catch (error) {
+      if (request !== this.requestId) return;
       console.error('Failed to speak:', error);
       throw error;
     }
@@ -332,6 +336,7 @@ export class GoogleCloudTTSService {
    * 음성 중지
    */
   stop(): void {
+    this.requestId++;
     if (this.currentAudio) {
       this.currentAudio.pause();
       this.currentAudio.currentTime = 0;

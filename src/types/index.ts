@@ -14,6 +14,9 @@ export interface Article {
   reviewInterval: number; // days
   createdAt: Date;
   lastAccessed: Date;
+  lastIndex?: number; // 마지막 학습 문장 (이어서 학습)
+  savedIndices?: number[]; // 저장한 문장 번호. 없으면 예전 savedSentences 테이블 기준
+  updatedAt?: number; // 직접 추가한 대본의 기기 간 병합 기준 (ms)
 }
 
 // 단어 타임스탬프 (Whisper word alignment)
@@ -31,7 +34,8 @@ export interface SentenceEntry {
   start?: number; // seconds (audio seek용, 자동 추정 → 에디터에서 수정)
   end?: number; // seconds
   words?: WordTimestamp[]; // Whisper word-level timestamps (optional)
-  memo?: string;
+  memo?: string; // 해석·메모
+  speaker?: string; // 대화 대본의 화자
   hidden?: boolean; // 학습 모드에서 숨김 처리
 }
 

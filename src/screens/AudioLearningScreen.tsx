@@ -28,16 +28,7 @@ import {
   Switch,
 } from '@mui/material';
 import {
-  ArrowUpward,
-  ArrowDownward,
-  KeyboardArrowLeft,
-  KeyboardArrowRight,
-  KeyboardDoubleArrowLeft,
-  KeyboardDoubleArrowRight,
-  PlayArrow,
-  Pause,
   OpenInNew,
-  Replay,
   Home,
   Bookmark,
   BookmarkBorder,
@@ -56,14 +47,14 @@ import {
   Fullscreen,
   FullscreenExit,
   Mic,
-  SkipPrevious,
-  SkipNext,
 } from '@mui/icons-material';
 import { useParams, useNavigate } from 'react-router-dom';
 import { FullArticle, StoreArticle, SentenceEntry } from '../types';
 import { useLearningStore, useAppStore } from '../stores/appStore';
 import { localDB } from '../services/database';
 import { audioSeekService } from '../services/audioSeekService';
+import PlayerBar from '../components/PlayerBar';
+import ShortcutHelp from '../components/ShortcutHelp';
 import RecordCompare from '../components/RecordCompare';
 import { startMediaSession, setMediaPlaybackState, stopMediaSession } from '../services/mediaSession';
 import { playToggleOn, playToggleOff, playEnter } from '../services/soundFx';
@@ -999,6 +990,8 @@ const AudioLearningScreen: React.FC = () => {
       // Use e.key for special keys (arrows, space)
       // ↑=처음부터 재생, ↓=누적/단일 토글, ←=이전 문장, →=다음, R=처음부터 재생, S=저장 토글
       // ↑도 R처럼 record 모드에선 RecordCompare가 소유 → 중복 재생 방지
+      // 설정 입력란에서 숫자를 고치거나 슬라이더를 움직일 때는 단축키를 쓰지 않음
+      if (settingsAnchorEl || showHiddenList || showLeaveConfirm) return;
       if (e.key === 'ArrowUp') { if (recordMode) return; e.preventDefault(); handlePlayFromStart(); return; }
       if (e.key === 'ArrowDown') { e.preventDefault(); handleToggleCumulative(); return; }
       if (e.key === 'ArrowLeft') { e.preventDefault(); handleLeftArrow(); return; }
@@ -1019,7 +1012,7 @@ const AudioLearningScreen: React.FC = () => {
       }
     }, 500);
     return () => { window.removeEventListener('keydown', handleKeyDown); clearInterval(focusInterval); };
-  }, [handleToggleCumulative, handleLeftArrow, handleRightArrow, handleTogglePlay, handlePlayFromStart, handleSaveSentence, handleToggleYouTubeMode, recordMode]);
+  }, [handleToggleCumulative, handleLeftArrow, handleRightArrow, handleTogglePlay, handlePlayFromStart, handleSaveSentence, handleToggleYouTubeMode, recordMode, settingsAnchorEl, showHiddenList, showLeaveConfirm]);
 
   // Phase 3: MediaSession — 잠금화면 미디어키(Android). 키보드와 동일 shared handler 공유.
   // prev=이전 문장, next=다음, play/pause=재생정지, stop=저장. (처음부터 재생은 R 키 전용)
@@ -1179,13 +1172,14 @@ const AudioLearningScreen: React.FC = () => {
   const hiddenCount = hiddenSentences.length;
   const progress = (currentIndex / article.sentences.length) * 100;
   const settingsOpen = Boolean(settingsAnchorEl);
+  const currentHidden = !!article.sentences.find(s => s.index === currentIndex)?.hidden;
   const pendingDelete = !!id && pendingDeleteIds.has(id);
 
   return (
     <Box
       sx={{
-        height: '100vh',
-        backgroundColor: theme.palette.grey[100],
+        height: '100dvh',
+        backgroundColor: 'background.default',
         display: 'flex',
         flexDirection: 'column',
         padding: { xs: 1, sm: 2 },
@@ -1211,7 +1205,7 @@ const AudioLearningScreen: React.FC = () => {
             <IconButton
               onClick={() => { if (id && dirtyAudioIds.has(id)) setShowLeaveConfirm(true); else navigate('/'); }}
               color="primary"
-              size="small"
+              aria-label="홈으로"
             >
               <Home />
             </IconButton>
@@ -1221,25 +1215,28 @@ const AudioLearningScreen: React.FC = () => {
             <IconButton
               onClick={() => setIsBlindMode(!isBlindMode)}
               color={isBlindMode ? 'primary' : 'default'}
-              size="small"
+              aria-label="글자 가리고 듣기"
+              aria-pressed={isBlindMode}
+              title={isBlindMode ? '글자 보이기' : '글자 가리고 듣기'}
             >
               {isBlindMode ? <VisibilityOff /> : <Visibility />}
             </IconButton>
             {/* 문장 저장 = 상시 노출. 누적 모드엔 개념 없음 → disabled(span)로 공간 유지 → 레이아웃 안 밀림 */}
-            <Tooltip title={isCumulative ? '문장 저장 (단일 모드 전용)' : (isSaved ? '문장 저장 해제 (s)' : '문장 저장 (s)')}>
+            <Tooltip title={isCumulative ? '한 문장씩 볼 때 저장할 수 있습니다' : (isSaved ? '저장한 문장에서 빼기' : '이 문장 저장')}>
               <span>
                 <IconButton
                   onClick={handleSaveSentence}
                   color={isSaved ? 'primary' : 'default'}
-                  size="small"
+                  aria-label="이 문장 저장"
+                  aria-pressed={isSaved}
                   disabled={isCumulative}
                 >
                   {isSaved ? <Bookmark /> : <BookmarkBorder />}
                 </IconButton>
               </span>
             </Tooltip>
-            <Tooltip title="설정">
-              <IconButton onClick={(e) => setSettingsAnchorEl(e.currentTarget)} size="small">
+            <Tooltip title="학습 설정">
+              <IconButton onClick={(e) => setSettingsAnchorEl(e.currentTarget)} aria-label="학습 설정">
                 <Settings />
               </IconButton>
             </Tooltip>
@@ -1247,7 +1244,10 @@ const AudioLearningScreen: React.FC = () => {
                 이 화면에선 현재 아티클 dirty만 반영 — 다른 화면에서 남긴 dirty로 켜지지 않음 */}
             <Tooltip title="변경사항 저장">
               <span>
-                <IconButton
+                <Button
+                  variant="contained"
+                  startIcon={<Save />}
+                  sx={{ visibility: !id || (!dirtyAudioIds.has(id) && !pendingDeleteIds.has(id)) ? 'hidden' : 'visible' }}
                   onClick={async () => {
                     const wasDeleting = !!id && pendingDeleteIds.has(id);
                     if (wasDeleting) {
@@ -1264,8 +1264,8 @@ const AudioLearningScreen: React.FC = () => {
                   size="small"
                   disabled={!id || (!dirtyAudioIds.has(id) && !pendingDeleteIds.has(id))}
                 >
-                  <Save />
-                </IconButton>
+                  저장
+                </Button>
               </span>
             </Tooltip>
           </Stack>
@@ -1287,21 +1287,7 @@ const AudioLearningScreen: React.FC = () => {
             {article.title}
           </Typography>
           <Stack direction="row" alignItems="center" spacing={{ xs: 0.5, sm: 1 }} flexWrap="wrap" useFlexGap>
-            <Chip
-              label={`${currentIndex}/${article.sentences.length}`}
-              color="primary"
-              variant="outlined"
-              size="small"
-            />
-            <Chip
-              label={isCumulative ? '누적' : '단일'}
-              color="secondary"
-              variant="filled"
-              size="small"
-              onClick={handleToggleCumulative}
-              sx={{ cursor: 'pointer' }}
-            />
-            <Chip label={isYouTubeMode ? 'YouTube' : 'Audio'} size="small" color={isYouTubeMode ? 'error' : 'info'} variant="outlined" />
+            <Typography variant="caption" color="text.secondary">{currentIndex} / {article.sentences.length} 문장</Typography>
             {playlistNav && (
               <Chip
                 label={`▶ ${playlistNav.name} ${playlistNav.pos + 1}/${playlistNav.total}`}
@@ -1310,7 +1296,6 @@ const AudioLearningScreen: React.FC = () => {
                 variant="outlined"
               />
             )}
-            {windowStepMode && <Chip label="Window Step" size="small" color="success" variant="outlined" />}
             {article.exprs && article.exprs.length > 0 && (
               <Chip
                 label={`#${article.exprs[0].surface}${article.exprs.length > 1 ? ` +${article.exprs.length - 1}` : ''}`}
@@ -1350,93 +1335,45 @@ const AudioLearningScreen: React.FC = () => {
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
         transformOrigin={{ vertical: 'top', horizontal: 'right' }}
       >
-        <Box sx={{ p: 2, width: 260 }}>
-          {/* 이동된 토글: 녹음 비교 · 타임스탬프 편집 · YouTube 앱 열기 · 음성 모드 전환 · 패드 숨기기 · 최소 노출 · (단일)숨김 · 숨김 문장 보기 */}
-          <Stack direction="row" spacing={0.5} alignItems="center" justifyContent="center" flexWrap="wrap" sx={{ mb: 1.5 }}>
-            <Tooltip title={recordMode ? '녹음 비교 끄기 (m)' : '녹음 비교 (m)'}>
-              <IconButton
-                onClick={() => setRecordMode(m => !m)}
-                color={recordMode ? 'error' : 'default'}
-                size="small"
-              >
-                <Mic />
-              </IconButton>
-            </Tooltip>
-            <Tooltip title="타임스탬프 편집 (현재 문장)">
-              <IconButton onClick={handleGoEdit} size="small" color="secondary">
-                <EditIcon />
-              </IconButton>
-            </Tooltip>
+        <Box sx={{ p: 2, width: 290 }}>
+          <Stack sx={{ mb: 1.5, '& .MuiButton-root': { justifyContent: 'flex-start' } }}>
+            <Button startIcon={<Mic />} color={recordMode ? 'error' : 'primary'} onClick={() => { setRecordMode(m => !m); setSettingsAnchorEl(null); }}>
+              {recordMode ? '녹음 비교 끄기' : '내 발음 녹음해 비교'}
+            </Button>
             {videoId && (
-              <Tooltip title="YouTube 앱에서 열기">
-                <IconButton onClick={handleOpenYouTubeApp} size="small" color="success">
-                  <OpenInNew />
-                </IconButton>
-              </Tooltip>
+              <Button startIcon={isYouTubeMode ? <Audiotrack /> : <YouTubeIcon />} onClick={handleToggleYouTubeMode}>
+                {isYouTubeMode ? '영상 숨기고 듣기' : '영상 보기'}
+              </Button>
             )}
-            {videoId && (
-              <Tooltip title={isYouTubeMode ? 'MP3로 전환 (y)' : 'YouTube로 전환 (y)'}>
-                <IconButton onClick={handleToggleYouTubeMode} size="small" color={isYouTubeMode ? 'error' : 'default'}>
-                  {isYouTubeMode ? <Audiotrack /> : <YouTubeIcon />}
-                </IconButton>
-              </Tooltip>
-            )}
-            <Tooltip title={showControls ? '패드 숨기기' : '패드 보이기'}>
-              <IconButton onClick={() => setShowControls(prev => !prev)} size="small" color={showControls ? 'primary' : 'default'}>
-                <Gamepad />
-              </IconButton>
-            </Tooltip>
-            {/* 앵커(설정 버튼)가 헤더와 함께 사라지므로 팝오버도 같이 닫음 */}
-            <Tooltip title="최소 노출 (메인 박스만 표시)">
-              <IconButton onClick={() => { setSettingsAnchorEl(null); setMinimalMode(true); }} size="small">
-                <Fullscreen />
-              </IconButton>
-            </Tooltip>
+            {videoId && <Button startIcon={<OpenInNew />} onClick={handleOpenYouTubeApp}>유튜브에서 열기</Button>}
+            <Button startIcon={<EditIcon />} onClick={handleGoEdit}>문장·시간 고치기</Button>
             {!isCumulative && (
-              <Tooltip title={article.sentences.find(s => s.index === currentIndex)?.hidden ? '숨김 해제' : '숨기기'}>
-                <IconButton
-                  onClick={handleToggleHideSentence}
-                  size="small"
-                  color={article.sentences.find(s => s.index === currentIndex)?.hidden ? 'warning' : 'default'}
-                >
-                  {article.sentences.find(s => s.index === currentIndex)?.hidden ? <VisibilityOff /> : <VisibilityOffOutlined />}
-                </IconButton>
-              </Tooltip>
+              <Button startIcon={currentHidden ? <Visibility /> : <VisibilityOffOutlined />} onClick={handleToggleHideSentence}>
+                {currentHidden ? '이 문장 다시 학습하기' : '이 문장 건너뛰기'}
+              </Button>
             )}
-            <Tooltip title="숨김 목록">
-              <IconButton onClick={() => setShowHiddenList(true)} size="small">
-                <Badge badgeContent={hiddenCount} color="warning" max={99} invisible={hiddenCount === 0}>
-                  <FormatListBulleted />
-                </Badge>
-              </IconButton>
-            </Tooltip>
+            {hiddenCount > 0 && (
+              <Button startIcon={<Badge badgeContent={hiddenCount} color="warning"><FormatListBulleted /></Badge>} onClick={() => { setSettingsAnchorEl(null); setShowHiddenList(true); }}>
+                건너뛴 문장 보기
+              </Button>
+            )}
+            <Button startIcon={<Gamepad />} onClick={() => setShowControls(prev => !prev)}>{showControls ? '재생 버튼 숨기기' : '재생 버튼 보이기'}</Button>
+            {/* 앵커(설정 버튼)가 헤더와 함께 사라지므로 팝오버도 같이 닫음 */}
+            <Button startIcon={<Fullscreen />} onClick={() => { setSettingsAnchorEl(null); setMinimalMode(true); }}>문장만 크게 보기</Button>
           </Stack>
 
-          <Button
-            fullWidth
-            size="small"
-            variant={pendingDelete ? 'contained' : 'outlined'}
-            color="error"
-            startIcon={<Delete />}
-            onClick={() => { if (id) deleteAudioArticle(id); }}
-            sx={{ mb: 1.5, borderTop: '1px solid', borderTopColor: 'divider', borderRadius: 1 }}
-          >
-            {pendingDelete ? '삭제 예정 · 저장(💾) 눌러 반영' : '이 덱 삭제'}
-          </Button>
-
-          <Typography variant="caption" color="text.secondary">재생속도: {playbackRate.toFixed(1)}x</Typography>
+          <Typography variant="subtitle2">재생 속도 {playbackRate.toFixed(1)}배</Typography>
           <Slider
             value={playbackRate}
             onChange={(_, newValue) => handleRateChange(newValue as number)}
             min={0.5}
             max={3.0}
             step={0.1}
-            valueLabelDisplay="auto"
-            valueLabelFormat={(value) => `${value.toFixed(1)}x`}
             size="small"
+            aria-label="재생 속도"
           />
 
-          <Typography variant="caption" color="text.secondary">윈도우 크기</Typography>
+          <Typography variant="subtitle2">이어서 보기 범위 (문장 수)</Typography>
           <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', mt: 0.5 }}>
             <TextField
               type="number"
@@ -1470,9 +1407,21 @@ const AudioLearningScreen: React.FC = () => {
                 color="success"
               />
             }
-            label={<Typography variant="caption" color="text.secondary">{windowStepMode ? '블록 이동' : '문장 이동'}</Typography>}
-            sx={{ mt: 0 }}
+            label={<Typography variant="body2">이전·다음을 범위만큼 건너뛰기</Typography>}
+            sx={{ mt: 0.5 }}
           />
+          <Button
+            fullWidth
+            size="small"
+            variant={pendingDelete ? 'contained' : 'outlined'}
+            color="error"
+            startIcon={<Delete />}
+            onClick={() => { if (id) deleteAudioArticle(id); }}
+            sx={{ mt: 1.5 }}
+          >
+            {pendingDelete ? '삭제 예정 · 위쪽 저장을 누르면 삭제' : '이 영상 삭제'}
+          </Button>
+          <ShortcutHelp items={[['Space', '재생·일시정지'], ['← →', '이전·다음 문장'], ['↑ 또는 R', '처음부터'], ['↓', '한 문장씩·이어서 보기'], ['S', '문장 저장'], ['Y', '영상 보이기·숨기기'], ['M', '녹음 비교']]} />
         </Box>
       </Popover>
 
@@ -1490,7 +1439,7 @@ const AudioLearningScreen: React.FC = () => {
           flex: 1,
           minHeight: 0,
           mb: 1,
-          backgroundColor: theme.palette.grey[50],
+          backgroundColor: 'background.paper',
           overflow: 'hidden',
           display: 'flex',
           flexDirection: 'column',
@@ -1573,7 +1522,7 @@ const AudioLearningScreen: React.FC = () => {
             sx={{
               flex: isYouTubeMode && videoId ? '0 0 auto' : 1,
               minHeight: isYouTubeMode && videoId ? undefined : 0,
-              maxHeight: isYouTubeMode && videoId ? '4.5em' : undefined,
+              maxHeight: isYouTubeMode && videoId ? '40%' : undefined,
               overflow: 'hidden',
               position: 'relative',
             }}
@@ -1605,8 +1554,8 @@ const AudioLearningScreen: React.FC = () => {
                       sx={{
                         cursor: 'pointer',
                         py: 0.5,
-                        fontSize: { xs: '1rem', sm: '1.1rem', md: '1.25rem' },
-                        lineHeight: 1.8,
+                        fontSize: { xs: '1.2rem', sm: '1.35rem', md: '1.5rem' },
+                        lineHeight: 1.6,
                         textAlign: 'left',
                         wordWrap: 'break-word',
                         overflowWrap: 'break-word',
@@ -1617,19 +1566,10 @@ const AudioLearningScreen: React.FC = () => {
                     >
                       {words.map((word, wIdx) => {
                         const isActiveWord = isActiveSent && activeWordIdx === wIdx;
-                        const duringPlayback = hasActiveAnySent;
                         let color: string;
-                        if (isActiveWord) {
-                          color = '#000000';
-                        } else if (isBlindMode && duringPlayback) {
-                          color = 'transparent';
-                        } else if (isBlindMode) {
-                          color = 'transparent';
-                        } else if (duringPlayback) {
-                          color = '#cccccc';
-                        } else {
-                          color = '#cccccc';
-                        }
+                        if (isActiveWord) color = theme.palette.primary.dark;
+                        else if (isBlindMode) color = 'transparent';
+                        else color = hasActiveAnySent ? '#6d7486' : theme.palette.text.primary; // 재생 중에만 나머지 단어를 흐리게
                         return (
                           <span
                             key={wIdx}
@@ -1639,7 +1579,8 @@ const AudioLearningScreen: React.FC = () => {
                               color,
                               transition: 'color 0.15s',
                               display: 'inline',
-                              fontWeight: isActiveWord ? 700 : 400,
+                              backgroundColor: isActiveWord ? 'rgba(47,91,215,.14)' : 'transparent',
+                              borderRadius: 4,
                               textShadow: isBlindMode && !isActiveWord ? '0 0 8px rgba(0,0,0,0.3)' : 'none',
                               cursor: sent.words?.[wIdx] ? 'pointer' : 'default',
                             }}
@@ -1707,7 +1648,7 @@ const AudioLearningScreen: React.FC = () => {
       <Dialog open={showLeaveConfirm} onClose={() => setShowLeaveConfirm(false)} maxWidth="xs">
         <DialogTitle>저장하지 않은 편집이 있습니다</DialogTitle>
         <DialogContent>
-          <Typography>나가면 저장하지 않은 편집(숨김·저장 등)이 사라집니다. 학습 위치는 유지됩니다.</Typography>
+          <Typography>나가면 저장하지 않은 편집(건너뛰기·문장 저장 등)이 사라집니다. 학습 위치는 유지됩니다.</Typography>
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setShowLeaveConfirm(false)}>취소</Button>
@@ -1729,7 +1670,7 @@ const AudioLearningScreen: React.FC = () => {
 
       {/* Hidden Sentences List */}
       <Dialog open={showHiddenList} onClose={() => setShowHiddenList(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>숨김 문장 목록</DialogTitle>
+        <DialogTitle>건너뛴 문장</DialogTitle>
         <DialogContent dividers>
           {hiddenSentences.length > 0 ? (
             <List dense>
@@ -1737,7 +1678,7 @@ const AudioLearningScreen: React.FC = () => {
                 <ListItem
                   key={`hidden-${s.index}`}
                   secondaryAction={
-                    <IconButton edge="end" onClick={() => handleUnhideSentence(s.index)} size="small">
+                    <IconButton edge="end" onClick={() => handleUnhideSentence(s.index)} aria-label="되돌리기" title="되돌리기">
                       <RestoreFromTrash />
                     </IconButton>
                   }
@@ -1751,7 +1692,7 @@ const AudioLearningScreen: React.FC = () => {
               ))}
             </List>
           ) : (
-            <Typography color="text.secondary">숨김 문장이 없습니다.</Typography>
+            <Typography color="text.secondary">건너뛴 문장이 없습니다.</Typography>
           )}
         </DialogContent>
         <DialogActions>
@@ -1759,150 +1700,21 @@ const AudioLearningScreen: React.FC = () => {
         </DialogActions>
       </Dialog>
 
-      {/* Bottom: 3x3 Navigation Pad (hideable) */}
+      {/* 하단 재생 조작 (숨길 수 있음) */}
       {showControls && !minimalMode && (
-        <Paper
-          elevation={3}
-          sx={{
-            flexShrink: 0,
-            p: { xs: 1.5, sm: 2 },
-            display: 'flex',
-            justifyContent: 'center',
-            alignItems: 'center',
-            gap: { xs: 1, sm: 2 },
-          }}
-        >
-          {/* Navigation Grid */}
-          <Box
-            sx={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(3, 1fr)',
-              gridTemplateRows: 'repeat(3, 1fr)',
-              gap: 0.5,
-              width: { xs: '100px', sm: '120px' },
-              height: { xs: '100px', sm: '120px' },
-            }}
-          >
-            <Box />
-            <IconButton
-              onClick={handlePlayFromStart}
-              size="small"
-              color="primary"
-              sx={{
-                backgroundColor: theme.palette.primary.light,
-                color: theme.palette.common.white,
-                '&:hover': { backgroundColor: theme.palette.primary.main },
-              }}
-            >
-              <ArrowUpward fontSize="small" />
-            </IconButton>
-            <Box />
-
-            <IconButton
-              onClick={handleLeftArrow}
-              size="small"
-              color="primary"
-              disabled={currentIndex <= 1 && !playlistNav?.prevId}
-              sx={{
-                // 첫 문장이면 회색(플레이리스트 이전 영상 이동은 클릭으로 여전히 동작 → disabled 아님)
-                backgroundColor: currentIndex <= 1 ? theme.palette.grey[300] : theme.palette.primary.light,
-                color: theme.palette.common.white,
-                '&:hover': {
-                  backgroundColor: currentIndex <= 1 ? theme.palette.grey[300] : theme.palette.primary.main,
-                },
-              }}
-            >
-              {windowStepMode ? <KeyboardDoubleArrowLeft fontSize="small" /> : <KeyboardArrowLeft fontSize="small" />}
-            </IconButton>
-
-            <IconButton
-              onClick={handleTogglePlay}
-              size="small"
-              color="secondary"
-              sx={{
-                backgroundColor: theme.palette.secondary.main,
-                color: theme.palette.common.white,
-                '&:hover': { backgroundColor: theme.palette.secondary.dark },
-              }}
-            >
-              {isPlaying ? <Pause fontSize="small" /> : <PlayArrow fontSize="small" />}
-            </IconButton>
-
-            <IconButton
-              onClick={handleRightArrow}
-              size="small"
-              color="primary"
-              disabled={currentIndex >= article.sentences.length && !playlistNav?.nextId}
-              sx={{
-                // 마지막 문장이면 회색(플레이리스트 다음 영상 이동은 클릭으로 여전히 동작 → disabled 아님)
-                backgroundColor:
-                  currentIndex >= article.sentences.length ? theme.palette.grey[300] : theme.palette.primary.light,
-                color: theme.palette.common.white,
-                '&:hover': {
-                  backgroundColor:
-                    currentIndex >= article.sentences.length ? theme.palette.grey[300] : theme.palette.primary.main,
-                },
-              }}
-            >
-              {windowStepMode ? <KeyboardDoubleArrowRight fontSize="small" /> : <KeyboardArrowRight fontSize="small" />}
-            </IconButton>
-
-            <Box />
-            <IconButton
-              onClick={handleToggleCumulative}
-              size="small"
-              color="primary"
-              sx={{
-                backgroundColor: theme.palette.primary.light,
-                color: theme.palette.common.white,
-                '&:hover': { backgroundColor: theme.palette.primary.main },
-              }}
-            >
-              <ArrowDownward fontSize="small" />
-            </IconButton>
-            <IconButton
-              onClick={handlePlayFromStart}
-              size="small"
-              sx={{
-                backgroundColor: theme.palette.info.light,
-                color: theme.palette.common.white,
-                '&:hover': { backgroundColor: theme.palette.info.main },
-              }}
-            >
-              <Replay fontSize="small" />
-            </IconButton>
-          </Box>
-
-          {/* Playlist: 이전/다음 영상 점프 */}
-          {playlistNav && (
-            <Stack spacing={0.5}>
-              <Tooltip title="이전 영상" placement="right">
-                <span>
-                  <IconButton
-                    size="small"
-                    color="warning"
-                    disabled={!playlistNav.prevId}
-                    onClick={() => playlistNav.prevId && goToPlaylistArticle(playlistNav.prevId, true)}
-                  >
-                    <SkipPrevious />
-                  </IconButton>
-                </span>
-              </Tooltip>
-              <Tooltip title="다음 영상" placement="right">
-                <span>
-                  <IconButton
-                    size="small"
-                    color="warning"
-                    disabled={!playlistNav.nextId}
-                    onClick={() => playlistNav.nextId && goToPlaylistArticle(playlistNav.nextId, true)}
-                  >
-                    <SkipNext />
-                  </IconButton>
-                </span>
-              </Tooltip>
-            </Stack>
-          )}
-        </Paper>
+        <PlayerBar
+          isPlaying={isPlaying}
+          isCumulative={isCumulative}
+          canPrev={currentIndex > 1 || !!playlistNav?.prevId}
+          canNext={currentIndex < article.sentences.length || !!playlistNav?.nextId}
+          prevLabel={currentIndex <= 1 && playlistNav?.prevId ? '이전 영상' : undefined}
+          nextLabel={currentIndex >= article.sentences.length && playlistNav?.nextId ? '다음 영상' : undefined}
+          onPrev={handleLeftArrow}
+          onNext={handleRightArrow}
+          onToggle={handleTogglePlay}
+          onReplay={handlePlayFromStart}
+          onToggleCumulative={handleToggleCumulative}
+        />
       )}
     </Box>
   );

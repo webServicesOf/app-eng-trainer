@@ -16,6 +16,7 @@ import { localDB } from '../services/database';
 import { GoogleSheetsService } from '../services/googleSheetsService';
 import { GoogleDriveService, DriveAuthError } from '../services/googleDriveService';
 import { readUiPref, writeUiPref } from '../utils/uiPrefs';
+import { isOwnScript, mergeScripts, readDeleted, writeDeleted } from '../utils/scriptSync';
 
 interface AppStore extends AppState {
   // OAuth state
@@ -51,6 +52,7 @@ interface AppStore extends AppState {
   fetchArticlesFromSheets: () => Promise<void>;
   deleteArticle: (id: string) => Promise<void>;
   updateLastAccessed: (id: string) => Promise<void>;
+  syncScripts: () => Promise<void>; // 직접 추가한 대본 ↔ Drive 병합 (로그인 안 했으면 아무 일도 안 함)
 
   // Audio article actions (Drive SSOT, CQRS-lite)
   loadAudioArticles: () => Promise<void>;
@@ -196,6 +198,8 @@ async function patchIndexSummary(
   }
 }
 
+let scriptSyncQueue: Promise<unknown> = Promise.resolve(); // 대본 동기화는 한 번에 하나씩
+
 export const useAppStore = create<AppStore>((set, get) => ({
   // Initial state
   articles: [],
@@ -221,7 +225,40 @@ export const useAppStore = create<AppStore>((set, get) => ({
   setLoading: (loading: boolean) => set({ isLoading: loading }),
   setError: (error: string | null) => set({ error }),
 
-  // Article actions (Text — Sheets-based, unchanged)
+  // 대본은 이 기기(IndexedDB)에 먼저 저장하고, 로그인돼 있으면 조용히 Drive와 병합한다.
+  syncScripts: async () => {
+    const drive = getDriveService(get().accessToken);
+    if (!drive) return;
+    const task = scriptSyncQueue.then(async () => {
+      const before = { scripts: (await localDB.getArticles()).filter(isOwnScript), deleted: readDeleted() };
+      const remote = await drive.loadScripts();
+      // 받아 오는 사이 이 기기에서 바뀐 내용을 덮지 않도록 병합 직전에 다시 읽는다
+      const local = { scripts: (await localDB.getArticles()).filter(isOwnScript), deleted: readDeleted() };
+      if (!remote && before.scripts.length === 0 && local.scripts.length === 0) return;
+      const merged = mergeScripts(local, remote);
+      const keep = new Set(merged.scripts.map(a => a.id));
+      const localTimes = new Map(local.scripts.map(a => [a.id, a.updatedAt || 0]));
+      let changed = false;
+      for (const a of merged.scripts) {
+        if (localTimes.get(a.id) !== (a.updatedAt || 0)) { await localDB.putSyncedArticle(a); changed = true; }
+      }
+      for (const a of local.scripts) if (!keep.has(a.id)) { await localDB.deleteArticle(a.id); changed = true; }
+      writeDeleted(merged.deleted);
+      if (changed) set({ articles: await localDB.getArticles() });
+      const plain = JSON.stringify(merged.scripts.map(a => [a.id, a.updatedAt]).sort()) + JSON.stringify(merged.deleted);
+      const remotePlain = remote && JSON.stringify(remote.scripts.map(a => [a.id, a.updatedAt]).sort()) + JSON.stringify(remote.deleted);
+      if (plain !== remotePlain) await drive.saveScripts(merged);
+    });
+    scriptSyncQueue = task.catch(() => {});
+    try {
+      await task;
+    } catch (error) {
+      if (error instanceof DriveAuthError) set({ needsReAuth: true });
+      else console.warn('[scripts] sync failed — 이 기기에는 저장돼 있음', error);
+    }
+  },
+
+  // Article actions (Text)
   loadArticles: async () => {
     try {
       set({ isLoading: true, error: null });
@@ -276,6 +313,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
       const currentArticles = get().articles;
       const updatedArticles = currentArticles.filter(a => a.id !== id);
       set({ articles: updatedArticles });
+      if (isOwnScript({ id })) {
+        writeDeleted({ ...readDeleted(), [id]: Date.now() });
+        void get().syncScripts();
+      }
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Failed to delete article';
       set({ error: errorMessage });
@@ -834,6 +875,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       } else if (type === 'article') {
         await localDB.markReviewDone('article', id);
         await get().loadArticles();
+        void get().syncScripts();
         const article = await localDB.getArticleById(id);
         if (article?.sheetRow) {
           const token = get().accessToken;
@@ -907,6 +949,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         const newInterval = localDB.cycleInterval(record.reviewInterval || 0);
         await localDB.setReviewInterval('article', id, newInterval);
         await get().loadArticles();
+        void get().syncScripts();
         const article = await localDB.getArticleById(id);
         if (article?.sheetRow) {
           const token = get().accessToken;

@@ -73,6 +73,11 @@ export class LocalDatabaseService {
   }
 
   async saveArticle(article: Article): Promise<void> {
+    await db.articles.put({ ...article, updatedAt: Date.now() });
+  }
+
+  /** Drive에서 받은 대본을 수정 시각 그대로 저장 (병합 전용) */
+  async putSyncedArticle(article: Article): Promise<void> {
     await db.articles.put(article);
   }
 
