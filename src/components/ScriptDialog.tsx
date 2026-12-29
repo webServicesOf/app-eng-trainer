@@ -4,7 +4,7 @@ import {
   ToggleButtonGroup, Typography, useMediaQuery, useTheme,
 } from '@mui/material';
 import { Article } from '../types';
-import { mapSentences, mergeRows, parseScript, PreviewRow, rebaseRows, splitRow, SplitMode, suggestTitle, toEditableText, toSentences } from '../utils/scriptParser';
+import { mapSentences, mergeRows, parseScript, PreviewRow, rebaseRows, splitAtBreaks, splitRow, SplitMode, suggestTitle, toEditableText, toSentences } from '../utils/scriptParser';
 import { localDB } from '../services/database';
 import { newScriptId } from '../utils/scriptSync';
 import { youtubeId, youtubeTitle } from '../utils/youtube';
@@ -114,6 +114,11 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
     focusNext.current = `row-${at}`;
     setRows(next);
     setSelected(at);
+  };
+  const splitLines = (i: number) => {
+    focusNext.current = `row-${i}`;
+    setRows(splitAtBreaks(rows, i));
+    setSelected(i);
   };
   const onlyLink = /^\s*https?:\/\/\S+\s*$/.test(text);
   const ready = rows.length > 0 && !onlyLink; // 전부 뺐어도 미리보기는 남겨 되살릴 수 있게
@@ -278,7 +283,7 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
               </Box>
               <Typography variant="caption" color="text.secondary" component="p" sx={{ mb: 0.5 }}>
                 문장을 누르면 나누거나 합칠 수 있습니다.{offCount > 0 && ' 줄 그은 글은 학습에서 빠집니다. 저장하기 전에 ‘넣기’로 되살릴 수 있습니다.'}
-                {mode === 'auto' && !untouched && parsed.joinedLines > 0 && ` 줄바꿈 ${parsed.joinedLines}곳은 이어진 문장으로 보고 합쳤습니다. 가사나 목록이면 ‘한 줄에 한 문장’을 누르세요.`}
+                {mode === 'auto' && !untouched && parsed.joinedLines > 0 && ` 줄바꿈 ${parsed.joinedLines}곳은 이어진 문장으로 보고 합쳤습니다. 잘못 붙은 문장은 눌러서 ‘줄바꿈대로 나누기’로, 전체가 가사나 목록이면 ‘한 줄에 한 문장’으로 바꾸세요.`}
                 {lost > 0 && ' 글을 바꾼 자리의 문장은 새로 나눴습니다.'}
               </Typography>
               <Box component="ul" ref={listRef} sx={{ m: 0, p: 1, listStyle: 'none', maxHeight: { xs: 280, sm: 'max(200px, 34dvh)' }, overflowY: 'auto', border: 1, borderColor: 'divider', borderRadius: 1 }}>
@@ -323,6 +328,7 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
                           ) : (
                             <>
                               <Button size="small" variant="outlined" disabled={r.text.split(/\s+/).length < 2} onClick={() => { focusNext.current = 'word'; setSplitting(true); }}>나누기</Button>
+                              {!!r.breaks?.length && <Button size="small" variant="outlined" onClick={() => splitLines(i)}>줄바꿈대로 나누기</Button>}
                               <Button size="small" variant="outlined" disabled={previousOn(i) < 0} onClick={() => mergeRow(i)}>앞 문장과 합치기</Button>
                             </>
                           )}

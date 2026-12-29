@@ -1,4 +1,4 @@
-import { parseScript, mapSentences, splitSentences, suggestTitle, toEditableText, mergeRows, rebaseRows, splitRow } from './scriptParser';
+import { parseScript, splitAtBreaks, mapSentences, splitSentences, suggestTitle, toEditableText, mergeRows, rebaseRows, splitRow } from './scriptParser';
 
 const texts = (raw: string, mode?: 'auto' | 'line') => parseScript(raw, mode).sentences.map(s => s.text);
 
@@ -272,4 +272,17 @@ test('가사 머리말이 있으면 줄마다 나누고, 이어 붙인 줄은 �
   expect(order.sentences.map(q => q.text)).toEqual(['Just to confirm, your order will be ready on Friday afternoon.', 'I will ask my brother Michael to drop it off at your office on Main Street around 3 p.m. if that works.', 'Your order', '2 chocolate cakes', 'a dozen croissants', 'one sourdough loaf']);
   expect(order.joinedLines).toBe(3);
   expect(parseScript('across from  ~의 맞은편\nlook for ~을 찾다').sentences.map(q => [q.text, q.memo])).toEqual([['across from', '~의 맞은편'], ['look for', '~을 찾다']]);
+});
+
+test('접힌 줄의 단서와 줄바꿈대로 나누기', () => {
+  expect(texts('I live in a small city near\nSeoul with my parents.')).toEqual(['I live in a small city near Seoul with my parents.']);
+  expect(texts('I like it and thats the main reason i support it\nThat\'s my opinion.')).toEqual(['I like it and thats the main reason i support it', "That's my opinion."]);
+  expect(texts('Feed the cat twice a day please\nShe likes the fish flavor.')).toHaveLength(2);
+  expect(parseScript('next to\nbetween A and B\nfree on\nhow about\nA: Sorry, I have to visit my grandmother in\nDaegu. How about Sunday?\nB: Great. See you then.').sentences.map(q => q.text))
+    .toEqual(['next to', 'between A and B', 'free on', 'how about', 'Sorry, I have to visit my grandmother in Daegu.', 'How about Sunday?', 'Great.', 'See you then.']);
+  const order = parseScript('Just to confirm, your order will be ready on\nFriday afternoon. I will ask my brother\nMichael to drop it off at your office.\n\nLet me know if you want to add anything else\nThanks\nMin');
+  expect(order.sentences.map(q => q.text)).toEqual(['Just to confirm, your order will be ready on Friday afternoon.', 'I will ask my brother Michael to drop it off at your office.', 'Let me know if you want to add anything else', 'Thanks', 'Min']);
+  expect(parseScript('Skywatchers may see a\nbright comet this week.\n"What a chance," Dr.\nPatel said.').joinedLines).toBe(2);
+  const { rows } = parseScript('Mama said, "Slow down."\ni never do\nrunning red lights, chasing you\nbut who\'s counting?');
+  expect(splitAtBreaks(rows, 1).map(q => q.text)).toEqual(['Mama said, "Slow down."', 'i never do', 'running red lights, chasing you', "but who's counting?"]);
 });

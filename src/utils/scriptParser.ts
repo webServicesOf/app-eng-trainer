@@ -6,6 +6,7 @@ export type SplitMode = 'auto' | 'line';
 export interface PreviewRow {
   text: string; memo?: string; speaker?: string; off?: boolean;
   from?: [number, number]; // 손대기 전 미리보기의 몇 번째 줄에서 왔는지 (없으면 제자리)
+  breaks?: number[]; // 원래 줄이 바뀌던 자리(몇 번째 낱말 앞) — '줄바꿈대로 나누기'에 쓴다
   parts?: PreviewRow[]; // 합치기 전 줄들 — 같은 자리에서 다시 나누면 해석까지 되돌린다
 }
 
@@ -15,7 +16,7 @@ export interface ParsedScript {
   timestampsRemoved: boolean;
   translations: number; // 해석으로 붙인 문장 수
   noiseRemoved: boolean; // [Music] 같은 효과음 표시를 지웠다
-  joinedLines: number; // 짧은 줄이 많은 글에서 이어 붙인 줄바꿈 수 — 가사·목록일 수 있어 화면에서 알린다
+  joinedLines: number; // 이어 붙인 줄바꿈 수 — 가사·목록일 수 있어 화면에서 알린다
   noPunctuation: boolean; // 마침표가 없어 말 덩어리로 나눴다 — 화면에서 안내
 }
 
@@ -68,6 +69,10 @@ const MAY_END_SENTENCE = new Set(['a.m', 'p.m', 'etc', 'inc', 'ltd', 'corp', 'ph
 const INITIALISM = /^(?:[a-z]\.)+[a-z]$/; // U.S. · E.U. · D.C.
 const SENTENCE_STARTER = /^["'“‘(]?(?:The|An?|It|He|She|We|They|I|You|My|Our|His|Her|Their|This|That|These|Those|There|Then|But|And|So|Or|In|On|At|If|When|While|After|Before|However|What|Why|How|Who|Where|Is|Are|Was|Do|Did|Can|Now|Yes|No|Let|For|As|To|With|Not|All|Some|One)\b/;
 
+// 문장 가운데서는 대문자로 쓰지 않는 낱말 — 앞줄에 마침표가 없어도 새 문장이다
+const CLOSING = /^(?:thanks|thank you|best|best wishes|regards|(?:kind|best|warm) regards|sincerely|cheers|love)[.!]?$/i; // 편지 맺음말
+const ALWAYS_STARTS = /^["“‘(]?(?:He|She|We|They|You|It|My|Our|His|Her|Their|This|That|These|Those|There|Then|But|And|So|Or|If|When|While|After|Before|However|What|Why|How|Who|Where|Please|Could|Can|Would|Do|Did|Is|Are|Let|Let's|Thanks|Thank|Sorry)\b/;
+
 const count = (s: string, re: RegExp) => (s.match(re) || []).length;
 const isKorean = (line: string) => count(line, /[가-힣]/g) > count(line, /[A-Za-z]/g);
 const hasEnglish = (line: string) => /[A-Za-z]/.test(line);
@@ -118,8 +123,8 @@ export function splitSentences(text: string): string[] {
 }
 
 const CLAUSE_START = /^(?:and|but|so|because|then|when|if|which|now|well|okay|ok|while|although|after|before|or)$/i;
-const SUBJECT_START = /^(?:i|i'm|i've|i'll|you|you're|we|we're|he|she|they|it|it's|there|there's|this|that's|let's|what|how|where)$/i;
-const NEVER_LAST = /^(?:the|an?|to|of|for|in|on|at|with|my|your|his|her|our|their|and|but|so|then|because|when|if|that|what|which|i|we|you|he|she|they|is|are|was|were|be|or|as|from|by|how|where|did|do|does|can|could|will|would|should|may|might|must|have|has|had|been|not|very|just|really|i'm|you're|we're|they're|don't|doesn't|didn't|can't|won't|let|even)$/i;
+const SUBJECT_START = /^(?:i|i'm|i've|i'll|you|you're|we|we're|he|she|they|it|it's|there|there's|this|that's|let's|here's|what|how|where)$/i;
+const NEVER_LAST = /^(?:the|an?|to|of|for|in|on|at|with|my|your|his|her|our|their|and|but|so|then|because|when|if|that|what|which|i|we|you|he|she|they|is|are|was|were|be|or|as|from|by|how|where|did|do|does|can|could|will|would|should|may|might|must|have|has|had|been|not|very|just|really|i'm|you're|we're|they're|don't|doesn't|didn't|can't|won't|let|even|near|into|about|than|between|through|during|without|around|any|every|some)$/i;
 
 const LINE_START = /^(?:let|let's|thanks|thank|hi|hello|please|first|second|next|finally|don't|remember|also|once|maybe|just|do|does|did|can|could|would|is|are|welcome|make|say|go|here|see)$/i;
 const CONTINUES = /^(?:to|of|in|on|for|at|with|than|from|by|into|about|that|or|me|him|them|us|is|are|was|were)$/i;
@@ -137,7 +142,7 @@ function segmentWords(lines: string[]): string[] {
     const starts = CLAUSE_START.test(b) || SUBJECT_START.test(b) || (atEnd && LINE_START.test(b));
     let cost = 2;
     if (atEnd) cost -= 1.5;
-    if (starts) cost -= atEnd ? 2.5 : 1;
+    if (starts) cost -= !atEnd ? 1 : LINE_START.test(b) ? 2.5 : 3.5;
     if (/^me$/i.test(a) && /^let$/i.test(words[i - 2] || '')) cost += 6; // let me | see
     if (NEVER_LAST.test(a) && !(/^you$/i.test(a) && starts)) cost += 6;
     if (CONTINUES.test(b)) cost += 3;
@@ -325,20 +330,26 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
   if (!spoken) {
     let block: Line[] = [];
     const close = () => {
-      if (block.length >= 3 && block.every(l => !endsSentence(l.text) && !/,$/.test(l.text) && wordsOf(l.text).length <= 6) && midPhrase(block) === 0) block.forEach(l => listed.add(l));
+      if (block.length >= 3 && block.every(l => !endsSentence(l.text) && !/,$/.test(l.text) && wordsOf(l.text).length <= 6) && (midPhrase(block) === 0 || block.every(l => startsLower(l.text)))) block.forEach(l => listed.add(l));
       block = [];
     };
-    lines.forEach(l => { if (l.kind !== 'en' || l.breakBefore) close(); if (l.kind === 'en') block.push(l); });
-    close();
-  } else {
-    // 자막 속 목록: "Three things to try:" 다음의 짧은 줄들
     lines.forEach((l, i) => {
-      if (l.kind !== 'en' || !/:$/.test(l.text)) return;
-      let j = i + 1;
-      while (lines[j]?.kind === 'en' && wordsOf(lines[j].text).length <= 5 && !endsSentence(lines[j].text) && !midPhrase([lines[j]])) j++;
-      if (j - i > 2) for (let k = i + 1; k <= j; k++) if (lines[k]) lines[k].breakBefore = true;
+      const paired = lines[i + 1]?.kind === 'ko'; // "free on ~에 시간 있는" — 해석이 달린 표현도 목록의 한 줄
+      if (l.kind === 'off' || (l.breakBefore && (l.speaker || !paired))) close();
+      if (l.kind === 'en') block.push(l);
     });
+    close();
   }
+  // "Three things to try:" 다음의 짧은 줄들. 뒤가 소문자로 이어지면 접힌 문장이다
+  lines.forEach((l, i) => {
+    if (l.kind !== 'en' || !/:$/.test(l.text)) return;
+    let j = i + 1;
+    while (lines[j]?.kind === 'en' && wordsOf(lines[j].text).length <= 5 && !endsSentence(lines[j].text) && !midPhrase([lines[j]])) j++;
+    const next = lines[j];
+    if (j - i <= 2 || (!spoken && next?.kind === 'en' && !next.breakBefore && startsLower(next.text))) return;
+    for (let k = i + 1; k < j; k++) { lines[k].breakBefore = true; listed.add(lines[k]); }
+    if (next) next.breakBefore = true;
+  });
   const openPairs = lines.slice(1).map((l, i) => [lines[i], l]).filter(([a, b]) => a.kind === 'en' && b.kind === 'en' && !b.breakBefore && !endsSentence(a.text) && !listed.has(b));
   const prose = english.filter(l => !listed.has(l)); // 목록 줄은 문단을 판단하는 근거로 쓰지 않는다
   const startsUpper = (t: string) => /^["'“‘(]?[A-Z0-9]/.test(t);
@@ -346,9 +357,9 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
   const upperBreaks = !spoken && openPairs.length >= 3 && midPhrase(prose) <= prose.length * 0.2
     && openPairs.filter(([, b]) => startsUpper(b.text)).length >= openPairs.length * 0.6;
   // 가사: 산문이라면 대문자로 시작할 자리(빈 줄·마침표 다음)가 소문자로 시작한다 → 모든 줄이 새 문장
-  const heads = lines.filter((l, i) => l.kind === 'en' && hasEnglish(l.text) && (!i || l.breakBefore || lines[i - 1].kind !== 'en' || endsSentence(lines[i - 1].text)));
+  const heads = lines.filter((l, i) => l.kind === 'en' && !listed.has(l) && hasEnglish(l.text) && (!i || l.breakBefore || lines[i - 1].kind !== 'en' || endsSentence(lines[i - 1].text)));
   const lyricHeads = editing ? 0 : src.filter(l => /verse|chorus|hook|bridge|outro|refrain/i.test(l) && LYRIC_HEAD.test(l.trim())).length;
-  const verse = !spoken && english.length >= 4 && average <= 9 && (lyricHeads > 0 || heads.filter(l => startsLower(l.text)).length >= Math.max(2, heads.length * 0.4));
+  const verse = !spoken && english.length >= 4 && average <= 9 && (lyricHeads > 0 || (midPhrase(prose) <= prose.length * 0.2 && heads.filter(l => startsLower(l.text)).length >= Math.max(2, heads.length * 0.4)));
 
   /** 앞줄과 이어진 글인지. 폭에 맞춰 접힌 줄만 잇고, 따로 쓴 줄(제목·사진 설명·낱말)은 나눈다 */
   const continues = (prev: string, next: string) => {
@@ -360,8 +371,11 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
       return abbreviation && (startsLower(next) || !MAY_END_SENTENCE.has(word));
     }
     if (verse) return false;
-    if (upperBreaks && startsUpper(next)) return NEVER_LAST.test(last) || /[,;–—-]$/.test(prev);
+    if (!spoken && (CLOSING.test(prev) || CLOSING.test(next))) return false;
+    if (upperBreaks && !splitSentences(prev)[1] && startsUpper(next)) return NEVER_LAST.test(last) || /[,;–—-]$/.test(prev);
+    if (!spoken && !unpunctuated && !NEVER_LAST.test(last) && !/[,;:–—-]$/.test(prev) && (ALWAYS_STARTS.test(next) || (/^(?:me|us|him|them)$/i.test(last) && /^I\b/.test(next)))) return false;
     if (spoken || unpunctuated || startsLower(next) || NEVER_LAST.test(last) || /[,;–—-]$/.test(prev)) return true;
+    if (splitSentences(prev).length > 1) return true; // 줄 가운데서 문장이 끝나고 새 문장이 시작됐다 = 접힌 글
     // 폭 때문에 접힌 줄이라면 다음 줄 첫 낱말이 앞줄에 들어갈 자리가 없었어야 한다
     return !separateLines && widest >= 28 && prev.length + 1 + next.split(/\s+/)[0].length > widest * 0.92;
   };
@@ -371,24 +385,29 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
   const add = (row: PreviewRow) => { rows.push(row); drafts.push(row); };
   let paragraph: string[] = [];
   let paragraphSpeaker: string | undefined;
-  let joined = 0;
   let blockStart = 0; // 직전 해석 이후 시작된 영어 문장 위치
   const flush = () => {
     if (!paragraph.length) return;
-    let parts = unpunctuated ? segmentWords(paragraph) : splitSentences(paragraph.join(' '));
-    if (spoken && !unpunctuated && parts.some(p => wordsOf(p).length > 25)) {
-      // 마침표가 드문 자막: 지나치게 긴 문장만 자막 줄을 기준으로 더 나눈다
-      const ends = new Set<number>();
-      paragraph.reduce((n, l) => { const e = n + wordsOf(l).length; ends.add(e); return e; }, 0);
-      let at = 0;
-      parts = parts.flatMap(p => {
-        const words = wordsOf(p);
-        const pieces: string[][] = [[]];
-        words.forEach(w => { pieces[pieces.length - 1].push(w); at++; if (ends.has(at)) pieces.push([]); });
-        return words.length > 25 ? segmentWords(pieces.filter(x => x.length).map(x => x.join(' '))) : [p];
-      });
-    }
-    parts.forEach(p => add({ text: p, speaker: paragraphSpeaker }));
+    // 마침표가 없거나 드문 글: 마침표 자리는 지키고, 긴 덩어리만 줄 끝을 참고해 더 나눈다
+    const ends = new Set<number>();
+    paragraph.reduce((n, l) => { const e = n + wordsOf(l).length; ends.add(e); return e; }, 0);
+    let start = 0;
+    const parts = splitSentences(paragraph.join(' ')).flatMap(p => {
+      const words = wordsOf(p);
+      const from = start;
+      start += words.length;
+      if (!unpunctuated && !(spoken && words.length > 25)) return [p];
+      const pieces: string[][] = [[]];
+      words.forEach((w, k) => { pieces[pieces.length - 1].push(w); if (ends.has(from + k + 1)) pieces.push([]); });
+      return segmentWords(pieces.filter(x => x.length).map(x => x.join(' ')));
+    });
+    let at = 0;
+    parts.forEach(p => {
+      const size = wordsOf(p).length;
+      const breaks = Array.from(ends).map(e => e - at).filter(e => e > 0 && e < size);
+      at += size;
+      add({ text: p, speaker: paragraphSpeaker, ...(breaks.length ? { breaks } : {}) });
+    });
     paragraph = [];
   };
 
@@ -410,7 +429,6 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
     }
     if (oneLineOneSentence) { add({ text: l.text.replace(/\s+/g, ' '), speaker: l.speaker }); continue; }
     if (l.breakBefore || listed.has(l) || (paragraph.length && !continues(paragraph[paragraph.length - 1], l.text))) flush();
-    if (paragraph.length && !endsSentence(paragraph[paragraph.length - 1])) joined++;
     if (!paragraph.length) paragraphSpeaker = l.speaker;
     paragraph.push(l.text);
   }
@@ -422,7 +440,7 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
     timestampsRemoved: spoken,
     translations: drafts.filter(d => d.memo).length,
     noiseRemoved,
-    joinedLines: !spoken && !editing && average <= 9 ? joined : 0,
+    joinedLines: spoken || editing ? 0 : rows.reduce((n, x) => n + (x.breaks?.length || 0), 0),
     noPunctuation: unpunctuated && !oneLineOneSentence && drafts.length > 1,
   };
 }
@@ -434,6 +452,7 @@ const joinRows = (rows: PreviewRow[]): PreviewRow => (rows.length === 1 ? rows[0
   text: rows.filter(r => !isTranslation(r, rows)).map(r => r.text).join(' '),
   memo: rows.map(r => (isTranslation(r, rows) ? r.text.replace(ARROW_HEAD, '') : r.memo)).filter(Boolean).join(' ') || undefined,
   from: [rows[0].from![0], rows[rows.length - 1].from![1]],
+  breaks: undefined,
   parts: rows,
 });
 const withOrigin = (rows: PreviewRow[]) => rows.map((r, i): PreviewRow => (r.from ? r : { ...r, from: [i, i] }));
@@ -456,11 +475,16 @@ export function splitRow(input: PreviewRow[], i: number, word: number): PreviewR
   }
   if (!pieces) {
     const words = wordsOf(row.text);
-    const { parts, ...rest } = row;
+    const { parts, breaks, ...rest } = row;
     pieces = [{ ...rest, text: words.slice(0, word).join(' '), memo: undefined }, { ...rest, text: words.slice(word).join(' ') }];
   }
   // 합칠 때 건너뛴 '뺀 줄'이 원래 자리(두 조각 사이)로 돌아가게 한다
   return [...rows.slice(0, i), ...pieces, ...rows.slice(i + 1)].sort((x, y) => x.from![0] - y.from![0]);
+}
+
+/** 이어 붙인 문장을 원래 줄바꿈 자리에서 모두 나눈다 */
+export function splitAtBreaks(input: PreviewRow[], i: number): PreviewRow[] {
+  return [...(input[i].breaks || [])].sort((a, b) => b - a).reduce((rows, word) => splitRow(rows, i, word), input);
 }
 
 /** 글을 고쳐 미리보기가 새로 만들어졌을 때, 손으로 나누고 합치고 뺀 것을 그대로인 줄에 다시 입힌다. lost = 옮기지 못한 곳 수 */
