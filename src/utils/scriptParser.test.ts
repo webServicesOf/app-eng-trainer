@@ -526,3 +526,18 @@ test('마침표 없는 자막에서 주어와 동사, 이어지는 동사 앞은
   const rows = shown('0:01\nfood is about 300\n0:05\n- 400 and savings\n0:09\ngo out on January\n0:12\n5th every time').join(' | ');
   expect(rows).toContain('savings go out on January 5th');
 });
+
+test('폭에 맞춰 아무 데서나 줄이 바뀐 자막은 말 중간에서 끊지 않는다', () => {
+  const cues = ['today we are going to practice for the', 'speaking test so the first question is', 'what do you usually do in your free', 'time well i usually go to the gym or i', 'hang out with my friends at a cafe near', 'my university and sometimes i just stay', 'home and watch dramas because i am too', 'tired after class'];
+  const rows = shown(cues.map((l, i) => `0:${String(i * 3).padStart(2, '0')}\n${l}`).join('\n'));
+  ['free time', 'hang out', 'near my university', 'stay home', 'too tired'].forEach(p => expect(rows.some(r => r.includes(p))).toBe(true));
+  expect(shown('my name is jisoo and in my free\ntime i usually hang\nout with my friends and then we stay\nhome and watch a movie'))
+    .toEqual(['my name is jisoo and in my free time i usually hang out with my friends', 'and then we stay home and watch a movie']);
+});
+
+test('끝이 낱말인 범위와 한국 주소가 든 서명', () => {
+  expect(shown('Our stall is open Saturday\n- Sunday, 10 in the morning\n- sunset.')).toEqual(['Our stall is open Saturday - Sunday, 10 in the morning - sunset.']);
+  const off = (t: string) => parseScript(t).rows.filter(r => r.off).map(r => r.text);
+  expect(off('It is done.\nBest regards,\nJiwon Park\nSenior Manager\n5F, 12 Teheran-ro, Gangnam-gu\nSeoul 06236, Korea')).toEqual(['Senior Manager', '5F, 12 Teheran-ro, Gangnam-gu', 'Seoul 06236, Korea']);
+  expect(off('It is done.\nLots of love,\nHelen Park\nHead Librarian\n200 Main St.\nGreenfield, MA 01301')).toEqual(['Head Librarian', '200 Main St.', 'Greenfield, MA 01301']);
+});
