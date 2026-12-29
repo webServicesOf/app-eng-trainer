@@ -377,3 +377,40 @@ test('구두점과 빈칸 어디에서 줄이 바뀌어도 내용을 빼지 않�
     }
   });
 });
+
+test('줄 끝 하이픈은 지우고, 하이픈을 쓰는 낱말은 남긴다', () => {
+  const join = (w: string) => { const k = w.indexOf('-') + 1; return shown(`We saw the ${w.slice(0, k)}\n${w.slice(k)} here today.`)[0].slice(11, -12); };
+  ['after-noon', 'sub-marine', 'sav-ings', 're-turn', 'de-velopment', 'Grand-pa', 'dead-line', 'with-in', 'com-puters', 'on-line', 'birth-day', 'part-ner', 'high-er'].forEach(w => expect(join(w)).toBe(w.replace('-', '')));
+  ['well-known', 'long-term', 'user-friendly', 'gluten-free', 'check-in', 'e-mail', 'part-time', 'ice-cold', 'on-call', 'up-to-date', 'oh-oh', 'T-shirt', 'twenty-five', 'mid-January'].forEach(w => expect(join(w)).toBe(w));
+  expect(shown('I was going to-\nand then he left.')).toEqual(['I was going to- and then he left.']);
+  expect(parseScript('One windy after-\nnoon, he left.').hyphenated).toEqual(['afternoon']);
+});
+
+test('주소와 줄임말 뒤의 숫자를 바꾸거나 지우지 않는다', () => {
+  expect(shown('Send it to maria.lopez@\nsunnybakery.com when ready.')).toEqual(['Send it to maria.lopez@sunnybakery.com when ready.']);
+  expect(shown('Visit www.\ncoupang.com or mail help@shop\n.com today.')).toEqual(['Visit www.coupang.com or mail help@shop.com today.']);
+  expect(shown('Read https://example.com/guides/\ndeployment today.')).toEqual(['Read https://example.com/guides/deployment today.']);
+  expect(shown('Go to www.example.com.\nThen call me.')).toEqual(['Go to www.example.com.', 'Then call me.']);
+  expect(shown('The deadline is on Mar.\n3. Details follow.')).toEqual(['The deadline is on Mar. 3.', 'Details follow.']);
+  expect(shown('She is ranked No.\n1. We are proud.')).toEqual(['She is ranked No. 1.', 'We are proud.']);
+  expect(shown('Please write to us at 221 Maple\nStreet, Apt. 4, Concord, New\nHampshire 03301.\n3 - 4 people\n5 cars\n6 bikes')[0]).toContain('221 Maple Street, Apt. 4, Concord, New Hampshire 03301.');
+});
+
+test('자막 형식이 달라도 시간 표시만 지우고 내용은 남긴다', () => {
+  const time = (i: number) => `${Math.floor(i / 20)}:${String((i * 3) % 60).padStart(2, '0')}`;
+  const cue = (i: number) => `00:00:${String(i % 60).padStart(2, '0')},000 --> 00:00:59,000`;
+  const squash = (s: string) => s.replace(/[\s-]/g, '');
+  samples.forEach(sample => [16, 22, 28, 40, 55].forEach(width => {
+    const cut = wrapText(sample, width).split('\n');
+    [
+      cut.map((l, i) => `${time(i)}\n${l}`).join('\n'),
+      cut.map((l, i) => `${time(i)} ${l}`).join('\n'),
+      cut.map((l, i) => `${i + 1}\n${cue(i)}\n${l}`).join('\n\n'),
+    ].forEach(input => {
+      const { rows } = parseScript(input);
+      expect(rows.filter(r => r.off)).toEqual([]);
+      expect(squash(rows.map(r => (r.speaker ? `${r.speaker}:` : '') + r.text).join(''))).toBe(squash(sample));
+    });
+  }));
+  expect(shown('0:18\nit is a 20-\n0:21\nminute job.\n0:24\nThanks.')).toEqual(['it is a 20-minute job.', 'Thanks.']);
+});

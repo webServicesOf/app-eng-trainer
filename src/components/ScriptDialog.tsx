@@ -297,6 +297,7 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
                 문장을 누르면 나누거나 합칠 수 있습니다.{offCount > 0 && ' 줄 그은 글은 학습에서 빠집니다. 저장하기 전에 ‘넣기’로 되살릴 수 있습니다.'}
                 {joins > 0 && !parsed.timestampsRemoved && ` ↵ ${joins}곳은 줄바꿈을 이어 붙인 자리입니다. 잘못 붙었으면 ‘줄바꿈대로 나누기’로${article ? '' : ', 가사나 목록이면 ‘한 줄에 한 문장’으로'} 고치세요.`}
                 {joins > 0 && parsed.timestampsRemoved && !parsed.noPunctuation && ' ↵는 자막 줄이 바뀌던 자리입니다. 문장을 누르면 ‘줄바꿈대로 나누기’로 나눌 수 있습니다.'}
+                {!untouched && parsed.hyphenated.length > 0 && ` 줄 끝 하이픈에서 이은 낱말: ${parsed.hyphenated.slice(0, 5).join(', ')}${parsed.hyphenated.length > 5 ? ` 외 ${parsed.hyphenated.length - 5}개` : ''}. 철자가 다르면 위 글상자에서 고치세요.`}
                 {lost > 0 && ' 글을 바꾼 자리의 문장은 새로 나눴습니다.'}
               </Typography>
               <Box component="ul" ref={listRef} sx={{ m: 0, p: 1, listStyle: 'none', maxHeight: { xs: 280, sm: 'max(200px, 34dvh)' }, overflowY: 'auto', border: 1, borderColor: 'divider', borderRadius: 1 }}>
