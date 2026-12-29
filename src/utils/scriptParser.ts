@@ -76,7 +76,7 @@ const INITIALISM = /^(?:[a-z]\.)+[a-z]$/; // U.S. · E.U. · D.C.
 const SENTENCE_STARTER = /^["'“‘(]?(?:The|An?|It|He|She|We|They|I|You|My|Our|His|Her|Their|This|That|These|Those|There|Then|But|And|So|Or|In|On|At|If|When|While|After|Before|However|What|Why|How|Who|Where|Is|Are|Was|Do|Did|Can|Now|Yes|No|Let|For|As|To|With|Not|All|Some|One)\b/;
 
 // 문장 가운데서는 대문자로 쓰지 않는 낱말 — 앞줄에 마침표가 없어도 새 문장이다
-const CLOSING = /^(?:thanks|many thanks|thank you|yours|yours truly|yours sincerely|sincerely yours|best|best wishes|regards|(?:kind|best|warm) regards|sincerely|cheers|love)[.!]?$/i; // 편지 맺음말
+const CLOSING = /^(?:thanks|many thanks|thank you|yours|yours truly|yours sincerely|sincerely yours|best|best wishes|regards|(?:with )?(?:(?:my|our) )?(?:kind(?:est)?|best|warm(?:est)?|many) (?:regards|thanks)|with (?:love|thanks|gratitude)|all the best|respectfully|yours faithfully|sincerely|cheers|love)[.!]?$/i; // 편지 맺음말
 const ALWAYS_STARTS = /^["“‘(]?(?:He|She|We|They|You|It|My|Our|His|Her|Their|This|That|These|Those|There|Then|But|And|So|Or|If|When|While|After|Before|However|What|Why|How|Who|Where|Please|Could|Can|Would|Do|Did|Is|Are|Let|Let's|Thanks|Thank|Sorry|The|An|In|On|At|For|To|With|Some|All|Now|Yes|No(?!\.\s*\d))\b|^A (?=[a-z])/;
 
 const count = (s: string, re: RegExp) => (s.match(re) || []).length;
@@ -109,7 +109,7 @@ export function splitSentences(text: string): string[] {
       const nextLower = /^["'“‘(]?[a-z]/.test(next);
       if (m[2] && (KOREAN_SAID.test(next) || SAID.test(next))) continue; // "안녕." 벤이 말했어요.
       if (nextLower && (m[2] || /…|\.{2,}/.test(m[1]))) continue; // "Really?" she said / well... maybe
-      if (/^\d{1,2}(?::\d{2})?\s*[ap]\.m\.$/i.test(current)) continue; // "1 p.m. We go home" — 시각만으로는 문장이 아니다
+      if (/^(?:\d{1,2}(?::\d{2})?(?:\s*[ap]\.?m\.?)?\s*(?:[-–—~]|to)\s*)?\d{1,2}(?::\d{2})?\s*[ap]\.m\.$/i.test(current)) continue; // "1 p.m. We go home" — 시각만으로는 문장이 아니다
       if (m[1] === '.') {
         const word = (t.slice(from, m.index).match(/(?:^|[\s"'“‘([-])([A-Za-z][\w.'’&]*)$/)?.[1] || '').toLowerCase();
         const nextStarts = SENTENCE_STARTER.test(next);
@@ -134,7 +134,9 @@ const CLAUSE_START = /^(?:and|but|so|because|then|when|if|which|now|well|okay|ok
 const SUBJECT_START = /^(?:i|i'm|i've|i'll|you|you're|we|we're|he|she|they|it|it's|there|there's|this|that's|let's|here's|what|how|where)$/i;
 const NEVER_LAST = /^(?:the|an?|to|of|for|in|on|at|with|my|your|his|her|our|their|and|but|so|then|because|when|if|that|what|which|i|we|you|he|she|they|is|are|was|were|be|or|as|from|by|how|where|did|do|does|can|could|will|would|should|may|might|must|have|has|had|been|not|very|just|really|i'm|you're|we're|they're|don't|doesn't|didn't|can't|won't|let|even|near|into|about|than|between|through|during|without|around|any|every|some|until|since)$/i;
 
-const LINE_START = /^(?:let|let's|thanks|thank|hi|hello|please|first|second|next|finally|don't|remember|also|once|maybe|just|do|does|did|can|could|would|is|are|welcome|make|say|go|here|see)$/i;
+const LINE_START = /^(?:let|let's|thanks|thank|hi|hello|please|first|second|next|finally|don't|remember|also|once|maybe|just|do|does|did|can|could|would|is|are|welcome|make|say|go|here|see|keep|call|try|use|check|write|ask)$/i;
+// 접속사나 주어 뒤에 바로 오는 동사: "keep it short and / put the date first", "savings / go out"
+const BARE_VERB = /^(?:put|make|get|give|take|bring|use|keep|call|try|go|come|do|say|see|look|start|stop|turn|leave|send|write|read|ask|tell|check|add|wait|run|let|have|need|want|feel|help|work|eat|drink|sleep|buy)$/i;
 const STREET = /^(?:Street|St|Road|Rd|Avenue|Ave|Lane|Drive|Boulevard|Blvd|Hill|Square|Park|Station|Airport|Hospital|University)\b(?!\s+(?:is|was|has)\b)/;
 const PLACE_HEAD = /\s(?:New|North|South|West|East|San|Santa|Los|Las|Saint|Mount|Lake|Fort)$/;
 const NEEDS_OBJECT = /^(?:put|make|get|give|take|bring|use|need|show|tell|buy|send)$/i;
@@ -159,7 +161,10 @@ function segmentWords(lines: string[]): string[] {
     if (CONTINUES.test(b)) cost += 3;
     if (/^[$₩€£]?\d[\d.,]*$/.test(a) || (MONTH_END.test(a) && /^\d/.test(b))) cost += 5; // 1,200 | dollars, January | 5th
     if (/^[-–—]$/.test(a)) cost += 5; // 300 - | 400
+    if (/^[$₩€£]?\d/.test(b) && /^(?:takes?|took|costs?|about|around|only|another|like|just|last|next|over|under|every)$/i.test(a)) cost += 5; // it takes | 10 minutes
     if (/^(?:go|goes|going|went|come|comes|came|get|got|pick|put|turn|turned|find|set)$/i.test(a) && /^(?:out|up|down|off|back|away)$/i.test(b)) cost += 4; // go | out
+    if (/^(?:and|or)$/i.test(b) && BARE_VERB.test(words[i + 1] || '')) cost += 3; // keep it short | and put
+    if (BARE_VERB.test(b) && /[a-z]{2}s$/i.test(a) && !/(?:ss|us|is|'s|’s|always|sometimes|thanks|yes|minutes|hours|days|weeks|times|emails)$/i.test(a)) cost += 5; // savings | go out
     if (NEEDS_OBJECT.test(a)) cost += 4; // put | the deadline
     if (/^(?:it|this|that|there)$/i.test(a) && (/,$/.test(words[i - 2] || '') || CLAUSE_START.test(words[i - 2] || ''))) cost += 6; // honestly, it | worked
     if (SUBJECT_START.test(b) && !atEnd && words.slice(Math.max(0, i - 3), i).some(w => /^the$/i.test(w))) cost += 4; // the first thing | you want
@@ -321,7 +326,7 @@ function glueLines(src: string[], isSubtitle: boolean, stripTimes: boolean, word
 const seconds = (l: string) => (l.match(/\d{1,2}(?::\d{2})+/)?.[0] || '').split(':').reduce((n, x) => n * 60 + Number(x), 0);
 /** 뒤에 말이 더 와야 하는 줄: "Doors open at" */
 // "8 p.m. first set", "9:30 AM - 10:15 AM Standup"
-const AMPM_TIME = /^\s*\d{1,2}(?::\d{2})?\s*[ap]\.?m\b\.?(?:\s*(?:[-–—~]|to)\s*\d{1,2}(?::\d{2})?(?:\s*[ap]\.?m\b\.?)?)?\s*(?:[-–—|:]\s+)?/i;
+const AMPM_TIME = /^\s*\d{1,2}(?::\d{2})?\s*[ap]\.?m\b\.?(?:\s*(?:[-–—~]|to)\s*(?:noon\b|midnight\b|\d{1,2}(?::\d{2})?(?:\s*[ap]\.?m\b\.?)?))?\s*(?:[-–—|:]\s+)?/i;
 const startsWithTime = (l = '') => LEADING_TIME.test(l) || AMPM_TIME.test(l);
 const dropItemTime = (l: string) => l.replace(AMPM_TIME.test(l) ? AMPM_TIME : ITEM_TIME, '');
 /** i번째 줄이 일정의 시작인지 */
@@ -330,13 +335,19 @@ const isItemAt = (src: string[], i: number): boolean => {
   if (!startsWithTime(l) || inSentence(src, i)) return false;
   if (!AMPM_TIME.test(l)) return true;
   const rest = dropItemTime(l).trim();
-  return !/^(?:is|was|on|and|or|to|in|at|for|but|every|sharp|until|today|tomorrow|tonight)\b|^[,.;?!]/.test(rest) && (/^["'“‘(]?[A-Z]/.test(rest) || !prev.trim() || endsSentence(prev) || startsWithTime(prev));
+  const isTitle = !(src[i - 2] || '').trim() && /^[A-Z]/.test(prev.trim()) && wordsOf(prev).length <= 4; // Show / 8 p.m. first set
+  return !/^(?:is|was|on|and|or|to|in|at|for|but|every|sharp|until|today|tomorrow|tonight)\b|^[,.;?!]/.test(rest) && (/^["'“‘(]?[A-Z]/.test(rest) || !prev.trim() || endsSentence(prev) || startsWithTime(prev) || isTitle);
 };
 const RANGE_POINT = '(?:noon|midnight|(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
 const RANGE_LEFT = new RegExp(`(?:\\b${RANGE_POINT}\\s\\d{1,2}|\\d(?:st|nd|rd|th|[%kKmM])?|\\d\\s*[ap]\\.?m\\.?|\\b${RANGE_POINT})$`, 'i');
-const RANGE_RIGHT = new RegExp(`^\\s*[-–—]\\s+(?:[$£€₩]?\\d|${RANGE_POINT}\\b)`, 'i');
+const RANGE_RIGHT = new RegExp(`^\\s*[-–—]\\s+(?:[$£€₩]?\\d|(?:${RANGE_POINT}|adults?|older|up|present|now|today)\\b)`, 'i');
 /** 줄표 앞에서 줄이 바뀐 범위인지: "from 11:30 / - 1:30", "$20 / - $35", "Monday / - Friday" */
-const isRange = (above = '', l = '') => RANGE_LEFT.test(above.trim()) && RANGE_RIGHT.test(l) && (!/^\s*\d{1,2}:\d{2}$/.test(above) || /^\s*[-–—]\s+\d{1,2}:\d{2}/.test(l));
+// 단위가 같으면 범위다: "30,000 won / - 45,000 won"
+const sameUnit = (above: string, l: string) => {
+  const unit = above.trim().match(/\d\s+([a-z]{2,})$/i)?.[1].toLowerCase();
+  return !!unit && l.match(/^\s*[-–—]\s+[$£€₩]?\d[\d.,]*\s+([a-z]+)/i)?.[1].toLowerCase() === unit;
+};
+const isRange = (above = '', l = '') => (RANGE_LEFT.test(above.trim()) || sameUnit(above, l)) && RANGE_RIGHT.test(l) && (!/^\s*\d{1,2}:\d{2}$/.test(above) || /^\s*[-–—]\s+\d{1,2}:\d{2}/.test(l));
 /** 줄표 앞뒤에서 갈라진 범위를 한 줄로 잇는다. 목록의 "- 3 eggs / - 2 cups"는 그대로 둔다 */
 function joinRanges(src: string[]): string[] {
   const out: string[] = [];
@@ -348,7 +359,7 @@ function joinRanges(src: string[]): string[] {
     const loneDash = /^\s*[-–—]\s*$/.test(l) && isRange(above, `${l.trim()} ${(src[i + 1] || '').trim()}`);
     const afterDash = /\s[-–—]$/.test(above) && isRange(above.replace(/\s*[-–—]$/, ''), `- ${l.trim()}`);
     // 줄 길이로 접힌 글인지 판단하므로, 줄을 통째로 붙이지 않고 PM만 윗줄로 올린다
-    if (meridiem && /^[-–—](?:\s|$)/.test(meridiem[2])) { out[out.length - 1] = `${above.trimEnd()} ${l.trim()}`; return; }
+    if (meridiem && /^(?:[-–—]|to)(?:\s|$)/.test(meridiem[2])) { out[out.length - 1] = `${above.trimEnd()} ${l.trim()}`; return; }
     if (meridiem) {
       out[out.length - 1] = `${above.trimEnd()} ${meridiem[1]}`;
       if (meridiem[2]) out.push(meridiem[2]);
@@ -373,7 +384,7 @@ function isTimetable(src: string[]): boolean {
   if (stamps.some(l => /^\s*[[(]?\d{1,2}:\d{2}[:.,]\d/.test(l))) return false;
   const at = stamps.map(seconds);
   if (!stamps.length) return true; // 모두 문장 속 시각
-  return at[0] >= 60 && at.every((t, i) => t % 5 === 0 && t < 24 * 60 && (!i || Math.abs(t - at[i - 1]) >= 10));
+  return (at[0] >= 60 || /^\s*\d{1,2}:\d{2}\s+to\s+\d{1,2}:\d{2}\b/.test(stamps[0])) && at.every((t, i) => t % 5 === 0 && t < 24 * 60 && (!i || Math.abs(t - at[i - 1]) >= 10));
 }
 const ITEM_TIME = /^\s*[[(]?\d{1,2}:\d{2}[\])]?(?:\s*(?:[-–—~]|to)\s*\d{1,2}:\d{2})?\s*(?:[-–—|:]\s+)?/;
 /** 시간표를 일정마다 한 줄로 정리한다. 문장 속에서 줄 앞에 온 시각("open at / 9:00")은 건드리지 않는다 */
@@ -481,9 +492,9 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
   // "Best regards," 과 이름 뒤의 직함·회사·연락처는 서명이다. "Thanks, / Check the logs"는 본문이므로 모두 이름처럼 대문자로 시작할 때만
   const lastClosing = spoken || editing || byLine ? -1 : src.map(l => l.trim()).reduce((at, l, i) => (/,$/.test(l) && /^[A-Z]/.test(l) && CLOSING.test(l.slice(0, -1)) ? i : at), -1);
   const signed = lastClosing < 0 ? [] : src.slice(lastClosing + 1).filter(l => l.trim());
-  const isNameLike = (l: string) => wordsOf(l).length <= 7 && /^[A-Z]/.test(l) && (!/[.!?,:]$/.test(l) || /\b(?:Inc|Ltd|Co|Corp|Jr|Sr|Ph\.?D)\.$/.test(l))
+  const isNameLike = (l: string) => wordsOf(l).length <= 7 && (/^[A-Z]/.test(l) || /^\d+[A-Za-z]?(?:-\d+)?,?\s+[A-Z]/.test(l)) && (!/[.!?,:]$/.test(l) || /\b(?:Inc|Ltd|Co|Corp|Jr|Sr|Ph\.?D)\.$/.test(l))
     && wordsOf(l).every(w => /^[^a-z]/.test(w) || /^(?:of|the|and|for|at|in|de|van|von)$/.test(w));
-  const isSigned = signed.length > 1 && signed.length <= 7 && src.slice(0, lastClosing).some(l => /[.!?]\s*$/.test(l))
+  const isSigned = signed.length > 1 && signed.length <= 8 && /^[A-Z]/.test(signed[0].trim()) && src.slice(0, lastClosing).some(l => /[.!?]\s*$/.test(l))
     && signed.every(l => CONTACT.test(l.trim()) || isFurniture(l.trim()) || isNameLike(l.trim()));
   // 맺음말 바로 아래의 이름은 편지의 일부로 남긴다
   const signatureFrom = isSigned ? src.findIndex((l, i) => i > lastClosing && !!l.trim()) + 1 : Infinity;
@@ -637,7 +648,7 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
     if (/^[-–—]\s/.test(next) && !line.item) return true;
     if (verse) return false;
     if (!spoken && (CLOSING.test(prev) || CLOSING.test(next))) return false;
-    if (!spoken && /^(?:thanks|many thanks|thank you),$/i.test(prev) && /^[A-Z][a-z]+(?:\s+[A-Z][a-z]*\.?){0,2}$/.test(next)) return false; // Thank you, / Anna
+    if (!spoken && /^[A-Z].*,$/.test(prev) && CLOSING.test(prev.slice(0, -1)) && /^[A-Z][a-z]+(?:\s+[A-Z][a-z]*\.?){0,2}$/.test(next)) return false; // Thank you, / Anna
     if ((/\s[A-Z][a-z]+$/.test(prev) && STREET.test(next)) || (PLACE_HEAD.test(prev) && /^[A-Z][a-z]/.test(next))) return true; // 221 Maple / Street, New / Hampshire
     if (upperBreaks && !splitSentences(prev)[1] && startsUpper(next)) return NEVER_LAST.test(last) || /[,;–—-]$/.test(prev);
     if (!spoken && !unpunctuated && !NEVER_LAST.test(last) && !/[,;:–—-]$/.test(prev) && (ALWAYS_STARTS.test(next) || (/^(?:me|us|him|them)$/i.test(last) && /^I\b/.test(next)))) return false;

@@ -321,10 +321,10 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
               <Typography variant="caption" color="text.secondary" component="p" sx={{ mb: 0.5 }}>
                 문장을 누르면 나누거나 합칠 수 있습니다.{offCount > 0 && ' 줄 그은 글은 연락처·서명·쪽 번호처럼 보여 학습에서 뺐습니다. 저장하기 전에 ‘넣기’로 되살릴 수 있습니다.'}
                 {joins > 0 && !parsed.timestampsRemoved && ` ↵ ${joins}곳은 이어 붙인 줄바꿈입니다. 잘못 붙은 문장은 눌러서 ‘줄바꿈대로 나누기’${article ? '' : ', 가사나 목록이면 위의 ‘한 줄에 한 문장’'}.`}
-                {joins > 0 && parsed.timestampsRemoved && !parsed.noPunctuation && ' ↵는 자막 줄이 바뀌던 자리입니다. 문장을 누르면 ‘줄바꿈대로 나누기’로 나눌 수 있습니다.'}
+                {joins > 0 && parsed.timestampsRemoved && !parsed.noPunctuation && ' ↵는 자막 줄이 바뀌던 자리입니다. ‘줄바꿈대로 나누기’를 고르면 그 자리에서 나뉩니다.'}
                 {lost > 0 && ' 글을 바꾼 자리의 문장은 새로 나눴습니다.'}
               </Typography>
-              {!untouched && parsed.hyphenated.length > 0 && (
+              {!untouched && !(onlyOff && offCount > 0) && parsed.hyphenated.length > 0 && (
                 <Box role="group" aria-label="줄 끝에서 이은 낱말" sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 0.5, mb: 0.5 }}>
                   <Typography variant="caption" color="text.secondary">줄 끝에서 이은 낱말 (누르면 붙이기·하이픈·띄어 쓰기로 바뀝니다)</Typography>
                   {(allWords ? parsed.hyphenated : parsed.hyphenated.slice(0, 4)).map((w, k) => (

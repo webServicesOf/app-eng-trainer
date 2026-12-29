@@ -510,3 +510,19 @@ test('메일 서명은 이름을 남기고 직함부터 뺀다. 본문은 빼지
   expect(off('The build is green.\nThanks,\nCheck the logs\nRestart the worker')).toEqual([]);
   expect(off('It is nice.\nThank you,\nI love the card\nSee you soon')).toEqual([]);
 });
+
+test('제목 아래의 8 p.m. 일정, 단위가 붙은 범위, 주소가 든 서명', () => {
+  const strip = (t: string) => parseScript(t, 'auto', { times: 'strip' }).rows.map(r => r.text);
+  expect(strip('Show\n8 p.m. first set\n9:30 pm second set\n10 PM encore')).toEqual(['Show', 'first set', 'second set', 'encore']);
+  expect(strip('Sunday\n11 a.m. to noon brunch\n8 p.m. first set')).toEqual(['Sunday', 'brunch', 'first set']);
+  expect(shown('Evening class\n7\np.m. to 8 p.m. Speaking\n8 p.m. Writing workshop')).toEqual(['Evening class', '7 p.m. to 8 p.m. Speaking', '8 p.m. Writing workshop']);
+  expect(shown('The fee is 30,000 won\n- 45,000 won per person.')).toEqual(['The fee is 30,000 won - 45,000 won per person.']);
+  expect(shown('We need 3 eggs\n- 2 cups of milk\n- 1 spoon')).toEqual(['We need 3 eggs', '2 cups of milk', '1 spoon']);
+  const mail = parseScript('It is done.\nWith warm regards,\nEleanor Whitfield\nRetired Teacher\n123 Maple Street\nPortland, ME 04101').rows;
+  expect(mail.filter(r => !r.off).map(r => r.text)).toEqual(['It is done.', 'With warm regards,', 'Eleanor Whitfield']);
+});
+
+test('마침표 없는 자막에서 주어와 동사, 이어지는 동사 앞은 끊지 않는다', () => {
+  const rows = shown('0:01\nfood is about 300\n0:05\n- 400 and savings\n0:09\ngo out on January\n0:12\n5th every time').join(' | ');
+  expect(rows).toContain('savings go out on January 5th');
+});
