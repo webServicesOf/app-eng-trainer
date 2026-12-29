@@ -1,4 +1,4 @@
-import { parseScript, mapSentences, splitSentences, suggestTitle, toEditableText } from './scriptParser';
+import { parseScript, mapSentences, splitSentences, suggestTitle, toEditableText, mergeRows, rebaseRows, splitRow } from './scriptParser';
 
 const texts = (raw: string, mode?: 'auto' | 'line') => parseScript(raw, mode).sentences.map(s => s.text);
 
@@ -167,4 +167,32 @@ test('가사 머리표와 괄호 가사', () => {
 test('저장한 대본을 고칠 때는 아무것도 빼지 않는다', () => {
   const raw = '22\nIntro\n[Picture]\nSARAH: Hi.\nNote: ok.';
   expect(parseScript(raw, 'line', { editing: true, speakers: ['SARAH'] }).sentences.map(s => s.text)).toEqual(['22', 'Intro', '[Picture]', 'Hi.', 'Note: ok.']);
+});
+
+test('일정 줄과 문장 속 대괄호는 남긴다', () => {
+  expect(shown('Here is the schedule:\nMay 3 - arrive in Seoul\nMay 5 - play golf\nPlease turn off [or silence] your phone.\nI love [music] class.\nDecember 28, 2026 | 3 min read\nThis email and any attachments are confidential.')).toEqual(['Here is the schedule:', 'May 3 - arrive in Seoul', 'May 5 - play golf', 'Please turn off [or silence] your phone.', 'I love [music] class.', '~December 28, 2026 | 3 min read', '~This email and any attachments are confidential.']);
+});
+
+test('글을 고쳐도 손으로 나누고 합치고 뺀 것은 남는다', () => {
+  const rows = (raw: string) => parseScript(raw).rows;
+  const show = (x: { text: string; off?: boolean }[]) => x.map(q => (q.off ? `~${q.text}` : q.text));
+  const base = rows('One is here. Two is here. Three is here. Four is here. Five is here.');
+  let e = mergeRows(base, 0, 1);                    // One+Two
+  e = splitRow(e, 1, 2);                            // Three is / here.
+  e = e.map(x => (x.text === 'Four is here.' ? { ...x, off: true } : x));
+  expect(show(e)).toEqual(['One is here. Two is here.', 'Three is', 'here.', '~Four is here.', 'Five is here.']);
+  const typed = rebaseRows(base, e, rows('Zero is here. One is here. Two is here. Three is here. Four is here! Five is here. Thanks.'));
+  expect(show(typed.rows)).toEqual(['Zero is here.', 'One is here. Two is here.', 'Three is', 'here.', '~Four is here!', 'Five is here.', 'Thanks.']);
+  expect(typed.lost).toBe(0);
+  const changed = rebaseRows(base, e, rows('One was here. Two is here. Three is here. Four is here. Five is here.'));
+  expect(show(changed.rows)).toEqual(['One was here.', 'Two is here.', 'Three is', 'here.', '~Four is here.', 'Five is here.']);
+  expect(changed.lost).toBe(1);
+  // 한 번 옮긴 뒤 다시 옮겨도 자리가 맞는다
+  expect(show(rebaseRows(rows('Zero is here. One is here. Two is here. Three is here. Four is here! Five is here. Thanks.'), typed.rows, base).rows)).toEqual(show(e));
+});
+
+test('합쳤다가 같은 자리에서 나누면 해석이 돌아온다', () => {
+  const base = parseScript('A dog ran up.\n개가 달려왔어요.\n"Woof!"\n"멍!"').rows;
+  const back = splitRow(mergeRows(base, 0, 1), 0, 4);
+  expect(back.map(x => [x.text, x.memo])).toEqual([['A dog ran up.', '개가 달려왔어요.'], ['"Woof!"', '"멍!"']]);
 });

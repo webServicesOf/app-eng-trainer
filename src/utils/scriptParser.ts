@@ -3,7 +3,11 @@ import { SentenceEntry } from '../types';
 export type SplitMode = 'auto' | 'line';
 
 /** 미리보기 한 줄. off = 학습할 글이 아닌 것 같아 자동으로 뺀 줄 — 화면에 보여 주고 되살릴 수 있게 한다 */
-export interface PreviewRow { text: string; memo?: string; speaker?: string; off?: boolean }
+export interface PreviewRow {
+  text: string; memo?: string; speaker?: string; off?: boolean;
+  from?: [number, number]; // 손대기 전 미리보기의 몇 번째 줄에서 왔는지 (없으면 제자리)
+  parts?: PreviewRow[]; // 합치기 전 줄들 — 같은 자리에서 다시 나누면 해석까지 되돌린다
+}
 
 export interface ParsedScript {
   rows: PreviewRow[];
@@ -29,17 +33,19 @@ const MUSIC_CUE = /^\s*[♪♫].*\b(?:music|playing|theme|jingle|instrumental)\b
 const EMAIL_HEADER = /^(?:From|Sent|To|Cc|Bcc|Subject|Date|Reply-To):\s/i;
 const MONTH = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\.?';
 const FURNITURE = [
-  /^(?:show )?transcript$/i, /^(?:\.{3}|…)?\s*(?:show )?(?:less|more)$/i, /^search (?:in video|transcript)$/i, /^get outlook for \w+$/i, /^(?:introduction|conclusion)$/i, /^(?:간략히|더보기)$/,
+  /^(?:show )?transcript$/i, /^(?:\.{3}|…)?\s*(?:show )?(?:less|more)$/i, /^search (?:in video|transcript)$/i, /^get outlook for \w+$/i, /^https?:\/\/\S+$/i,
+  /^this (?:e-?mail|message)\b.*\b(?:confidential|privileged|intended)\b/i, /^(?:introduction|conclusion)$/i, /^(?:간략히|더보기)$/,
   /^[※☞■][^A-Za-z]*[가-힣][^A-Za-z]*$/, // 숙제·안내 줄
   /^(?:fwd?|fw|re):\s/i, /^(?:tel|phone|mobile|cell|fax)\b[.:]?\s*[+(\d][\d\s().+-]{5,}$/i, /^[+(]?\d[\d\s().-]{7,}$/, /^\S+@\S+\.\w+$/, /^스크립트(?: 표시)?$/,
   /^[-–—]\s*\d{1,4}\s*[-–—]$/, /^p(?:age)?\.?\s*\d{1,4}$/i, // 쪽 번호
   /^sent from my \w+/i, /^-+\s*(?:original|forwarded) message/i, 
   /^(?:By|BY) (?:[A-Z][\w.'’-]*,?\s*(?:and\s+)?){1,5}(?:,?\s*\|?\s*(?:staff|senior|chief|contributing)\b.*|\s*[|·•]\s*.{1,60})?$/, // 기자 이름
-  new RegExp(`^(?:(?:published|updated|posted)\\b.{0,20})?(?:(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?,?\\s+)?(?:${MONTH}\\s+\\d{1,2}(?:,?\\s+\\d{4})?|\\d{1,2}\\s+${MONTH}\\s+\\d{4})(?:\\s*[|·•,-].*|\\s+at\\b.*)?$`, 'i'),
+  new RegExp(`^(?:(?:published|updated|posted)\\b.{0,20})?(?:(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?,?\\s+)?(?:${MONTH}\\s+\\d{1,2}(?:,?\\s+\\d{4})?|\\d{1,2}\\s+${MONTH}\\s+\\d{4})(?:\\s*[|·•].{0,60}|\\s*(?:[,–—-]|at)?\\s*\\d{1,2}[:.]\\d{2}.{0,20})?$`, 'i'),
   /^\d+\s*min(?:ute)? read$/i, /^(?:©|\(c\)|copyright\b).{0,80}$/i, /^all rights reserved\.?$/i, /^advertisement$/i,
 ];
 const CONTACT = /^(?:(?:tel|phone|mobile|cell|fax)\b[.:]?\s*)?[+(]?\d[\d\s().-]{6,}$|^\S+@\S+\.\w+$/i;
 const QUOTE_INTRO = /^on (?=.*(?:\d{4}|\d{1,2}:\d{2}|@)).{6,160} wrote:$/i; // 날짜나 주소가 있을 때만 — "On the last night he wrote:"는 본문
+const CHAT_STAMP = /^[A-Z][\w.'-]*(?: [A-Z][\w.'-]*){0,2}\s+\[?\d{1,2}:\d{2}\s?(?:AM|PM)\]?$/i; // 메신저의 "Jake 10:32 AM"
 const isFurniture = (l: string) => LYRIC_HEAD.test(l) || FURNITURE.some(re => re.test(l));
 const PAGE_PREFIX = /^p\.\s?\d{1,4}\s+/i;
 const HANGUL = /[가-힣]/;
@@ -195,6 +201,7 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
     return m && !NOT_SPEAKER.test(m[1]) ? m : null;
   };
   const speakerLines = src.filter(l => speakerOf(l.replace(LEADING_TIME, ''))).length;
+  const chatStamps = src.filter(l => CHAT_STAMP.test(l.trim())).length;
   const qaLines = src.filter(l => QA.test(l.trim())).length;
   const isMail = !editing && (headerLines >= 2 || src.some(l => QUOTE_INTRO.test(l.trim())));
 
@@ -252,14 +259,19 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
       if (MUSIC_CUE.test(l)) { noiseRemoved = true; breakNext = true; return; }
       const shown = l.replace(/^\s*>+\s?/, '').trim();
       const whole = shown.match(/^\[([^\]]+)\]$/); // 줄 전체가 대괄호
-      const quiet = l.replace(NOISE_TAG, ' ');
+      // 글에서는 줄의 맨 앞뒤에 있는 표시만 지운다 — "turn off [or silence] your phone"은 읽을 내용
+      const quiet = l.replace(NOISE_TAG, (tag, ...args) => {
+        const at = args[args.length - 2] as number;
+        const atEdge = /^[>\s]*(?:[A-Z][\w .'’]{0,24}:\s*)?$/.test(l.slice(0, at)) || !l.slice(at + tag.length).trim();
+        return spoken || atEdge || /[♪♫]/.test(tag) ? ' ' : tag;
+      });
       if (quiet !== l) noiseRemoved = true;
       if (whole && quiet.trim() === l.trim()) {
         if (!HANGUL.test(whole[1]) && (/[.!?]$/.test(whole[1]) || wordsOf(whole[1]).length >= 5)) l = whole[1];
         else { off(shown); return; }
       } else l = quiet.replace(/^\s*>+\s?/, '').replace(KOREAN_TAG, ' ').trim(); // '>>'·'>' = 화자 바뀜·메일 인용
       if (!l) { if (!isSubtitle) breakNext = true; return; }
-      if (isFurniture(l) || (stripTimes && /^chapter\s+\d+\b/i.test(l) && !endsSentence(l)) || (headerLines >= 2 && EMAIL_HEADER.test(l)) || (/^\d{1,4}$/.test(l) && !/\?["'”’]?$/.test(before))) { off(shown); return; }
+      if (isFurniture(l) || (chatStamps >= 2 && CHAT_STAMP.test(l)) || (stripTimes && /^chapter\s+\d+\b/i.test(l) && !endsSentence(l)) || (headerLines >= 2 && EMAIL_HEADER.test(l)) || (/^\d{1,4}$/.test(l) && !/\?["'”’]?$/.test(before))) { off(shown); return; }
       if (pagePrefixes >= 2 && PAGE_PREFIX.test(l)) l = l.replace(PAGE_PREFIX, '');
     }
     if (breakNext) blankBreaks++;
@@ -353,6 +365,65 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
     noiseRemoved,
     noPunctuation: unpunctuated && !oneLineOneSentence && drafts.length > 1,
   };
+}
+
+const joinRows = (rows: PreviewRow[]): PreviewRow => (rows.length === 1 ? rows[0] : {
+  ...rows[0],
+  text: rows.map(r => r.text).join(' '),
+  memo: rows.map(r => r.memo).filter(Boolean).join(' ') || undefined,
+  from: [rows[0].from![0], rows[rows.length - 1].from![1]],
+  parts: rows,
+});
+const withOrigin = (rows: PreviewRow[]) => rows.map((r, i): PreviewRow => (r.from ? r : { ...r, from: [i, i] }));
+
+/** 미리보기에서 i번째 줄을 앞의 k번째 줄과 합친다 */
+export function mergeRows(input: PreviewRow[], k: number, i: number): PreviewRow[] {
+  const rows = withOrigin(input);
+  const flat = [rows[k], rows[i]].flatMap(r => r.parts || [r]);
+  return rows.map((r, n) => (n === k ? joinRows(flat) : r)).filter((_, n) => n !== i);
+}
+
+/** i번째 줄을 word번째 낱말 앞에서 나눈다. 해석은 합치기 전 자리면 원래대로, 아니면 뒤 문장에 둔다 */
+export function splitRow(input: PreviewRow[], i: number, word: number): PreviewRow[] {
+  const rows = withOrigin(input);
+  const row = rows[i];
+  let pieces: PreviewRow[] | null = null;
+  for (let k = 1, seen = 0; row.parts && k < row.parts.length; k++) {
+    seen += wordsOf(row.parts[k - 1].text).length;
+    if (seen === word) pieces = [joinRows(row.parts.slice(0, k)), joinRows(row.parts.slice(k))];
+  }
+  if (!pieces) {
+    const words = wordsOf(row.text);
+    const { parts, ...rest } = row;
+    pieces = [{ ...rest, text: words.slice(0, word).join(' '), memo: undefined }, { ...rest, text: words.slice(word).join(' ') }];
+  }
+  return [...rows.slice(0, i), ...pieces, ...rows.slice(i + 1)];
+}
+
+/** 글을 고쳐 미리보기가 새로 만들어졌을 때, 손으로 나누고 합치고 뺀 것을 그대로인 줄에 다시 입힌다. lost = 옮기지 못한 곳 수 */
+export function rebaseRows(before: PreviewRow[], edited: PreviewRow[], after: PreviewRow[]): { rows: PreviewRow[]; lost: number } {
+  const rows = withOrigin(edited);
+  const map = mapSentences(before.map(r => r.text), after.map(r => r.text));
+  const replaced = new Map<number, PreviewRow[]>(); // 새 줄 번호 → 그 자리에 들어갈 줄들
+  let lost = 0;
+  for (let i = 0; i < rows.length;) {
+    let [a, b] = rows[i].from!;
+    let j = i + 1;
+    while (j < rows.length && rows[j].from![0] <= b) { b = Math.max(b, rows[j].from![1]); j++; }
+    const group = rows.slice(i, j);
+    i = j;
+    const only = group.length === 1 && a === b && group[0].text === before[a]?.text ? group[0] : null;
+    if (only && !!only.off === !!before[a].off) continue; // 손대지 않은 줄
+    const to = map[a];
+    if (only && to >= 0) { replaced.set(to, [{ ...after[to], off: only.off, from: [to, to] }]); continue; }
+    let same = to >= 0;
+    for (let k = a; k <= b; k++) if (map[k] !== to + k - a || before[k].text !== after[map[k]]?.text) same = false;
+    if (!same) { lost++; continue; }
+    const shift = (r: PreviewRow): PreviewRow => ({ ...r, from: [r.from![0] + to - a, r.from![1] + to - a], ...(r.parts ? { parts: r.parts.map(shift) } : {}) });
+    replaced.set(to, group.map(shift));
+    for (let k = a + 1; k <= b; k++) replaced.set(to + k - a, []);
+  }
+  return { rows: replaced.size ? after.flatMap((r, i) => replaced.get(i) ?? [{ ...r, from: [i, i] as [number, number] }]) : after, lost };
 }
 
 /** 미리보기 줄 → 저장할 문장 */

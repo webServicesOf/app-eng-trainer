@@ -4,7 +4,7 @@ import {
   ToggleButtonGroup, Typography, useMediaQuery, useTheme,
 } from '@mui/material';
 import { Article } from '../types';
-import { mapSentences, parseScript, PreviewRow, SplitMode, suggestTitle, toEditableText, toSentences } from '../utils/scriptParser';
+import { mapSentences, mergeRows, parseScript, PreviewRow, rebaseRows, splitRow, SplitMode, suggestTitle, toEditableText, toSentences } from '../utils/scriptParser';
 import { localDB } from '../services/database';
 import { newScriptId } from '../utils/scriptSync';
 import { youtubeId, youtubeTitle } from '../utils/youtube';
@@ -41,7 +41,15 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [source, setSource] = useState('');
-  const [edits, setEdits] = useState<{ base: PreviewRow[]; rows: PreviewRow[] } | null>(null); // 미리보기에서 직접 고친 결과
+  const [edits, setEdits] = useState<Partial<Record<SplitMode, { base: PreviewRow[]; rows: PreviewRow[] }>>>({}); // 미리보기에서 직접 고친 결과 (나누는 기준마다 따로)
+  const [onlyOff, setOnlyOff] = useState(false); // 뺀 줄만 모아 보기
+  const listRef = useRef<HTMLUListElement>(null);
+  const focusNext = useRef(''); // 단추가 사라지는 조작 뒤 초점을 둘 자리
+  useEffect(() => {
+    if (!focusNext.current) return;
+    listRef.current?.querySelector<HTMLElement>(`[data-focus="${focusNext.current}"]`)?.focus();
+    focusNext.current = '';
+  });
   const [selected, setSelected] = useState(-1);
   const [splitting, setSplitting] = useState(false);
   const draftRows = useRef<PreviewRow[] | null>(null); // 되살릴 초안의 미리보기 편집
@@ -59,8 +67,9 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
     setTitle(draft?.title ?? originalTitle);
     setMode(draft?.mode ?? (article ? 'line' : 'auto'));
     setSource(initialSource || draft?.source || article?.source || '');
-    setEdits(null);
+    setEdits({});
     setSelected(-1);
+    setOnlyOff(false);
     setError('');
     setSaving(false);
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -73,31 +82,34 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
   // 본문을 건드리지 않았으면 다시 나누지 않는다 — 제목만 고쳤는데 문장 번호가 바뀌면 안 된다
   const untouched = !!article && text === original && mode === 'line';
   const base: PreviewRow[] = useMemo(() => (untouched ? article!.sentences.map(({ text: t, memo, speaker }) => ({ text: t, memo, speaker })) : parsed.rows), [untouched, article, parsed]);
-  const rows = edits?.base === base ? edits.rows : base; // 글이나 나누는 기준이 바뀌면 새 미리보기부터 다시
+  // 글을 고치면 바뀐 줄만 새로 나누고, 손으로 고친 나머지는 그대로 둔다
+  const kept = edits[mode];
+  const { rows, lost } = useMemo(() => {
+    if (!kept) return { rows: base, lost: 0 };
+    return kept.base === base ? { rows: kept.rows, lost: 0 } : rebaseRows(kept.base, kept.rows, base);
+  }, [kept, base]);
   const edited = rows !== base;
   useEffect(() => {
     if (!open || !text || !draftRows.current) return;
-    setEdits({ base, rows: draftRows.current });
+    const restoredRows = draftRows.current;
+    setEdits(prev => ({ ...prev, [mode]: { base, rows: restoredRows } }));
     draftRows.current = null;
-  }, [open, text, base]);
+  }, [open, text, base, mode]);
   const sentences = useMemo(() => toSentences(rows), [rows]);
   const offCount = rows.filter(r => r.off).length;
-  const setRows = (next: PreviewRow[]) => { setEdits({ base, rows: next }); setSplitting(false); };
+  const setRows = (next: PreviewRow[]) => { setEdits(prev => ({ ...prev, [mode]: { base, rows: next } })); setSplitting(false); };
   const toggleRow = (i: number) => setRows(rows.map((r, k) => (k === i ? { ...r, off: !r.off } : r)));
   const previousOn = (i: number) => { let k = i - 1; while (k >= 0 && rows[k].off) k--; return k; };
   const mergeRow = (i: number) => {
     const k = previousOn(i);
     if (k < 0) return;
-    const a = rows[k]; const b = rows[i];
-    const merged = { ...a, text: `${a.text} ${b.text}`, memo: [a.memo, b.memo].filter(Boolean).join(' ') || undefined };
-    setRows(rows.map((r, n) => (n === k ? merged : r)).filter((_, n) => n !== i));
+    focusNext.current = `row-${k}`;
+    setRows(mergeRows(rows, k, i));
     setSelected(k);
   };
-  const splitRow = (i: number, word: number) => {
-    const words = rows[i].text.split(/\s+/);
-    const first = { ...rows[i], text: words.slice(0, word).join(' '), memo: undefined };
-    const second = { ...rows[i], text: words.slice(word).join(' ') };
-    setRows([...rows.slice(0, i), first, second, ...rows.slice(i + 1)]);
+  const splitAt = (i: number, word: number) => {
+    focusNext.current = `row-${i + 1}`;
+    setRows(splitRow(rows, i, word));
     setSelected(i + 1);
   };
   const onlyLink = /^\s*https?:\/\/\S+\s*$/.test(text);
@@ -142,6 +154,7 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
     if (/\u0000|\ufffd{2}/.test(content.slice(0, 4000))) { setError('글 파일이 아닙니다. txt, srt, vtt 파일을 골라 주세요.'); return; }
     setError('');
     setText(content);
+    setEdits({});
     setMode('auto');
     if (!title.trim()) setTitle(file.name.replace(/\.[^.]+$/, ''));
   };
@@ -186,7 +199,7 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
       <DialogTitle>{article ? '대본 수정' : '대본 추가'}</DialogTitle>
       <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         {restored && dirty && (
-          <Alert severity="info" action={<Button color="inherit" size="small" onClick={() => { localStorage.removeItem(draftKey(article)); setText(original); setTitle(originalTitle); setMode(article ? 'line' : 'auto'); setSource(article?.source || ''); setEdits(null); setRestored(false); }}>버리기</Button>}>
+          <Alert severity="info" action={<Button color="inherit" size="small" onClick={() => { localStorage.removeItem(draftKey(article)); setText(original); setTitle(originalTitle); setMode(article ? 'line' : 'auto'); setSource(article?.source || ''); setEdits({}); setRestored(false); }}>버리기</Button>}>
             저장하지 않고 닫힌 글을 다시 불러왔습니다.
           </Alert>
         )}
@@ -219,7 +232,7 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
         <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mt: -1 }}>
           <Button size="small" onClick={() => fileRef.current?.click()}>파일 열기 (txt, srt, vtt)</Button>
           {!text && <Button size="small" onClick={() => { setText(EXAMPLE); setMode('auto'); }}>예시 넣어 보기</Button>}
-          {text && <Button size="small" color="inherit" onClick={() => { setText(''); setTitle(''); setSource(''); setError(''); }}>비우기</Button>}
+          {text && <Button size="small" color="inherit" onClick={() => { setText(''); setTitle(''); setSource(''); setError(''); setEdits({}); }}>비우기</Button>}
           <input ref={fileRef} type="file" accept=".txt,.srt,.vtt,.md,text/plain" hidden onChange={e => { void loadFile(e.target.files?.[0]); e.target.value = ''; }} />
         </Box>
 
@@ -252,18 +265,20 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
                   {!untouched && parsed.translations > 0 && ` · 해석 ${parsed.translations}개 연결`}
                   {!untouched && parsed.timestampsRemoved && ' · 시간 표시 제거'}
                   {!untouched && parsed.noiseRemoved && ' · 효과음 표시 제거'}
-                  {offCount > 0 && ` · 뺀 줄 ${offCount}개`}
                 </Typography>
+                {offCount > 0 && <Button size="small" sx={{ mr: 'auto' }} aria-pressed={onlyOff} onClick={() => setOnlyOff(v => !v)}>{onlyOff ? '전체 보기' : `뺀 줄 ${offCount}개 보기`}</Button>}
                 <ToggleButtonGroup size="small" exclusive value={mode} onChange={(_, v) => v && setMode(v)} aria-label="문장 나누는 기준">
                   <ToggleButton value="auto">자동으로 나누기</ToggleButton>
                   <ToggleButton value="line">한 줄에 한 문장</ToggleButton>
                 </ToggleButtonGroup>
               </Box>
               <Typography variant="caption" color="text.secondary" component="p" sx={{ mb: 0.5 }}>
-                문장을 누르면 나누거나 합칠 수 있습니다.{offCount > 0 && ' 줄 그은 글은 학습에서 빠집니다. ‘넣기’로 되살릴 수 있습니다.'}
+                문장을 누르면 나누거나 합칠 수 있습니다.{offCount > 0 && ' 줄 그은 글은 학습에서 빠집니다. 저장하기 전에 ‘넣기’로 되살릴 수 있습니다.'}
+                {lost > 0 && ' 글을 바꾼 자리의 문장은 새로 나눴습니다.'}
               </Typography>
-              <Box component="ul" sx={{ m: 0, p: 1, listStyle: 'none', maxHeight: { xs: 280, sm: 'max(200px, 34dvh)' }, overflowY: 'auto', border: 1, borderColor: 'divider', borderRadius: 1 }}>
+              <Box component="ul" ref={listRef} sx={{ m: 0, p: 1, listStyle: 'none', maxHeight: { xs: 280, sm: 'max(200px, 34dvh)' }, overflowY: 'auto', border: 1, borderColor: 'divider', borderRadius: 1 }}>
                 {rows.map((r, i) => {
+                  if (onlyOff && offCount > 0 && !r.off) return null;
                   const open = selected === i && !r.off;
                   const number = r.off ? '–' : rows.slice(0, i + 1).filter(x => !x.off).length;
                   return (
@@ -273,12 +288,13 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
                         {open && splitting ? (
                           <Box sx={{ flex: 1, py: 0.5 }}>
                             {r.text.split(/\s+/).map((w, k) => (
-                              <ButtonBase key={k} disabled={k === 0} onClick={() => splitRow(i, k)} aria-label={`${w}부터 새 문장`} sx={{ px: 0.5, py: 0.25, m: 0.25, borderRadius: 0.5, fontSize: '0.95rem', border: 1, borderColor: k ? 'primary.light' : 'transparent' }}>{w}</ButtonBase>
+                              <ButtonBase key={k} disabled={k === 0} data-focus={k === 1 ? 'word' : undefined} onClick={() => splitAt(i, k)} aria-label={`${w}부터 새 문장`} sx={{ px: 0.5, py: 0.25, m: 0.25, borderRadius: 0.5, fontSize: '0.95rem', border: 1, borderColor: k ? 'primary.light' : 'transparent' }}>{w}</ButtonBase>
                             ))}
                           </Box>
                         ) : (
                           <ButtonBase
                             disabled={r.off}
+                            data-focus={`row-${i}`}
                             aria-expanded={r.off ? undefined : open}
                             onClick={() => { setSelected(open ? -1 : i); setSplitting(false); }}
                             sx={{ flex: 1, minWidth: 0, display: 'block', textAlign: 'left', py: 0.5, borderRadius: 0.5 }}
@@ -297,11 +313,11 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
                           {splitting ? (
                             <>
                               <Typography variant="caption">새 문장이 시작될 낱말을 누르세요</Typography>
-                              <Button size="small" color="inherit" onClick={() => setSplitting(false)}>그만두기</Button>
+                              <Button size="small" color="inherit" onClick={() => { focusNext.current = `row-${i}`; setSplitting(false); }}>그만두기</Button>
                             </>
                           ) : (
                             <>
-                              <Button size="small" variant="outlined" disabled={r.text.split(/\s+/).length < 2} onClick={() => setSplitting(true)}>나누기</Button>
+                              <Button size="small" variant="outlined" disabled={r.text.split(/\s+/).length < 2} onClick={() => { focusNext.current = 'word'; setSplitting(true); }}>나누기</Button>
                               <Button size="small" variant="outlined" disabled={previousOn(i) < 0} onClick={() => mergeRow(i)}>앞 문장과 합치기</Button>
                             </>
                           )}
