@@ -145,9 +145,9 @@ const LINE_START = /^(?:let|let's|thanks|thank|hi|hello|please|first|second|next
 const BARE_VERB = /^(?:watch|mix|stir|pour|bake|bring|listen|learn|practice|open|close|pay|save|move|play|put|make|get|give|take|bring|use|keep|call|try|go|come|do|say|see|look|start|stop|turn|leave|send|write|read|ask|tell|check|add|wait|run|let|have|need|want|feel|help|work|eat|drink|sleep|buy)$/i;
 const STREET = /^(?:Street|St|Road|Rd|Avenue|Ave|Lane|Drive|Boulevard|Blvd|Hill|Square|Park|Station|Airport|Hospital|University)\b(?!\s+(?:is|was|has)\b)/;
 const PLACE_HEAD = /\s(?:New|North|South|West|East|San|Santa|Los|Las|Saint|Mount|Lake|Fort)$/;
-const NEEDS_OBJECT = /^(?:freeze|heat|chop|wash|clean|remove|hold|follow|share|visit|check|season|recommend|handle|love|loves|pack|pick|cut|cook|choose|include|includes|explain|describe|say|rent|catch|save|read|add|cost|costs|started|tried|put|make|get|give|take|bring|use|need|show|tell|buy|send)$/i;
+const NEEDS_OBJECT = /^(?:answer|finish|finished|solve|join|enjoy|reach|freeze|heat|chop|wash|clean|remove|hold|follow|share|visit|check|season|recommend|handle|love|loves|pack|pick|cut|cook|choose|include|includes|explain|describe|say|rent|catch|save|read|add|cost|costs|started|tried|put|make|get|give|take|bring|use|need|show|tell|buy|send)$/i;
 // 문장을 여는 말: "today | we are going to", "after six months | i could"
-const OPENER = /^(?:today|tonight|yesterday|tomorrow|first|next|then|once|sometimes|maybe|honestly|basically|actually|usually|now|finally|later|instead|anyway|otherwise|well|okay|ok|alright|so)$/i;
+const OPENER = /^(?:personally|honestly|frankly|luckily|unfortunately|surprisingly|today|tonight|yesterday|tomorrow|first|next|then|once|sometimes|maybe|honestly|basically|actually|usually|now|finally|later|instead|anyway|otherwise|well|okay|ok|alright|so)$/i;
 // 뒤에 말이 더 와야 하는 낱말
 const HALF_WAY = /^(?:sounds?|tastes?|smells?|get|gets|getting|see|sees|saw|stay|stays|be|being|become|became|whatever|whoever|wherever|just|really|usually|always|also|very|too|sometimes|never|still|not|don't|about|around|over|another|every|each|some|any|more|most|only|even|sure|like|both|other|own|new|big|small|little|quick|good|great|real|whole|same|different|short|long|few|two|three|four|five|six|seven|eight|nine|ten|looks?|feels?|seems?|starting|started|want|wants|wanted|need|needs|going|trying|before|after|until|once|unless|since|while|although|near|under|between|during|without|than|not|no|who|these|those|don’t|doesn't|didn't|can't|won't)$/i;
 // 뒤에 명사가 오는 형용사
@@ -202,6 +202,14 @@ function segmentWords(lines: string[]): string[] {
     if (/^how$/i.test(words[i - 2] || '') && /^(?:far|long|many|much|often|fast|well|good|big|hard|easy)$/i.test(a)) cost += 6; // how far | i can
     if (/^(?:will|can|could|would|should|must|might|won't|can't|couldn't|wouldn't|shouldn't)$/i.test(b) && !SUBJECT_START.test(after) && !atEnd) cost += 4; // the new bus line | will start
     if (/^(?:will|can|could|would|should|must|might)$/i.test(after) && !starts && !atEnd && (ADJECTIVE.test(words[i - 2] || '') || HALF_WAY.test(words[i - 2] || ''))) cost += 4; // the new bus | line will
+    if (/^(?:make|makes|making|made|be|is|am|are|not)$/i.test(a) && /^sure$/i.test(b)) cost += 6; // making | sure
+    if (/^(?:knowing|showing|learning|asking|deciding|wondering|explaining)$/i.test(a) && /^(?:what|how|where|why|who|when|if)$/i.test(b)) cost += 5; // knowing | when
+    if (/^(?:throw|throws|threw|throwing|put|give|gave|take|took|run|walk|go|went)$/i.test(a) && /^away$/i.test(b)) cost += 6; // throw | away
+    if (atEnd && /^(?:will|can|could|would|should|must|might)$/i.test(b) && !SUBJECT_START.test(after)) cost += 4; // residents ↵ can ride
+    if (/^(?:right|just|soon|shortly|long)$/i.test(a) && /^(?:after|before)$/i.test(b)) cost += 6; // right | after
+    const phrase = words.slice(i, i + 4).join(' ');
+    if (/^(?:on the other hand|for example|for instance|in my opinion|as a result|in addition|first of all|after that|in the end|at first)\b/i.test(phrase) && !NEVER_LAST.test(a)) cost -= 4; // in a classroom | on the other hand
+    if (/(?:on the other hand|for example|for instance|in my opinion|as a result|in addition|first of all|in the end)$/i.test(words.slice(Math.max(0, i - 4), i).join(' ')) && !atEnd) cost += 4;
     if (/^so$/i.test(b) && /^(?:many|much)$/i.test(after)) cost += 4; // saved us | so many times
     if (/^it$/i.test(b) && /^let$/i.test(after)) cost += 5; // ignoring | it let me
     if (/^(?:is|are|was|were)$/i.test(b) && !atEnd) cost += 4; // the first one | is
@@ -615,14 +623,24 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
     const english = lines.slice(0, Math.max(firstKorean, 0)).filter(Boolean);
     const isLabel = (l: string) => isShortKorean(l) && wordsOf(l).length <= 4 && !/(?:음|함|임|짐|됨|기|해|어|아|지|네|자|야|니)$/.test(l) && !wordsOf(l).some(w => /(?:을|를|에서|에게|처럼|보다|까지|부터)$/.test(w));
     const loneLabel = english.length >= 2 && english.filter(l => /[.!?]$/.test(l)).length >= 2 && /[.!?]$/.test(english[english.length - 1]) && ending.length > 0 && ending.length <= 2 && ending.length < english.length && ending.every(isLabel);
+    // "보고 싶구나. / (빈 줄) / 할머니가": 끝난 해석 뒤에 빈 줄을 두고 온 짧은 한글 한 줄
+    const afterKorean = blank > 0 && block.length === 1 && isShortKorean(block[0]) && wordsOf(block[0]).length <= 4 && isKorean(lines[blank - 1]) && /[.!?~]$/.test(lines[blank - 1]);
+    // 해석이 모두 영어 바로 아랫줄에 있는 글에서, 빈 줄로 떨어진 "서연이 엄마"
+    const apart = blank > 0 && block.length === 1 && isClue(block[0]) && lines.slice(0, blank).some(l => isKorean(l)) && lines.slice(0, blank).every((l, i) => !isKorean(l) || (i > 0 && !!lines[i - 1]));
     if (from < 0 && loneLabel) from = firstKorean;
+    if (from < 0 && afterKorean) from = blank + 1;
+    // "Pick it up after three. / 3시 이후에 찾아가세요. / 행복베이커리": 영어 한 줄에 해석 한 줄씩인 글에서 해석이 끝난 다음 줄
+    const lastAt = lines.reduce((at2, l, i) => (l ? i : at2), -1);
+    const trailing = (from < 0 || from === lastAt) && lastAt >= 3 && isLabel(lines[lastAt]) && isKorean(lines[lastAt - 1]) && /[.!?~]$/.test(lines[lastAt - 1]) && !!lines[lastAt - 2] && !isKorean(lines[lastAt - 2])
+      && lines.slice(0, lastAt).every((l, i) => !isKorean(l) || !isKorean(lines[i - 1] || ''));
+    if (trailing) from = lastAt;
     const tail = from < 0 ? [] : lines.slice(from).filter(Boolean);
     const body = from < 0 ? [] : lines.slice(0, from).filter(Boolean);
     const last = body[body.length - 1] || '';
     const translated = body.some(l => isKorean(l));
     const sure = tail.some(l => isPlace(l) || SIGN_OFF.test(l));
     // 해석을 단 글에서 영어 줄 바로 아래의 한 줄은 해석일 수 있다
-    const signs = (loneLabel && from <= firstKorean) || (tail.some(isClue) && (sure || (translated ? isKorean(last) : tail.length >= 2 || body.length >= 2)));
+    const signs = (loneLabel && from <= firstKorean) || ((afterKorean || apart) && from === blank + 1) || trailing || (tail.some(isClue) && (sure || (translated ? isKorean(last) : tail.length >= 2 || body.length >= 2)));
     if (signs && tail.length <= 8 && body.some(l => /[.!?,]$/.test(l))) tailFrom = from;
   }
 

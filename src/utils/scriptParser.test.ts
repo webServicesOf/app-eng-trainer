@@ -606,3 +606,11 @@ test('글 끝의 한글 서명은 해석으로 붙이지 않고, 진짜 해석�
   ['Good morning.\nGood night.\n\n좋은 아침\n좋은 밤', 'I like rain.\nIt rains cats and dogs.\n비가 억수같이 쏟아짐', 'Mom\n엄마\nhospital\n병원', 'I met Mr. Kim.\n김지수 원장', 'Thank you.\n고마워\nBye.\n잘 가'].forEach(t => expect(off(t)).toBe(0));
   expect(shown("My dad gets up at 6\n- 7 o'clock.\n- He drinks coffee.")).toEqual(["My dad gets up at 6 - 7 o'clock.", 'He drinks coffee.']);
 });
+
+test('해석이 달린 글 끝의 서명은 마지막 해석에 이어 붙이지 않는다', () => {
+  const rowsOf = (t: string) => parseScript(t).rows.filter(r => !r.off).map(r => [r.text, r.memo]);
+  expect(rowsOf('Thank you for your order.\n주문해 주셔서 감사합니다.\nPick it up after three.\n3시 이후에 찾아가세요.\n행복베이커리')).toEqual([['Thank you for your order.', '주문해 주셔서 감사합니다.'], ['Pick it up after three.', '3시 이후에 찾아가세요.']]);
+  expect(rowsOf('I miss you very much.\n보고 싶구나.\n\n할머니가')).toEqual([['I miss you very much.', '보고 싶구나.']]);
+  expect(rowsOf('My grandma cooks well.\n할머니는 요리를 잘하세요.\nI love her soup.\n\n서연이 엄마')).toEqual([['My grandma cooks well.', '할머니는 요리를 잘하세요.'], ['I love her soup.', undefined]]);
+  expect(rowsOf('This is my mom.\n우리 엄마.\nThis is Seoul Station.\n서울역')).toEqual([['This is my mom.', '우리 엄마.'], ['This is Seoul Station.', '서울역']]);
+});
