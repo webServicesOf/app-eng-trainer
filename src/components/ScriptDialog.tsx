@@ -61,6 +61,10 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
   const [splitting, setSplitting] = useState(false);
   const [restoredAt, setRestoredAt] = useState<{ row: number; rows: PreviewRow[] } | null>(null); // 한글 줄을 해석으로 되살리기 전의 상태
   const [moving, setMoving] = useState(false); // 문장이 시작될 낱말을 앞 문장까지 펼쳐 고르는 중
+  // 고른 문장은 그 아래 단추 줄까지 보이게 한다. 낱말을 고르는 중에는 초점을 둔 낱말이 기준이다
+  useEffect(() => {
+    if (selected >= 0 && !splitting && !moving) listRef.current?.querySelector('[data-selected]')?.scrollIntoView?.({ block: 'nearest' });
+  }, [selected, splitting, moving, restoredAt]);
   const draftRows = useRef<PreviewRow[] | null>(null); // 되살릴 초안의 미리보기 편집
   const [restored, setRestored] = useState(false);
   const original = useMemo(() => (article ? toEditableText(article.sentences) : ''), [article]);
@@ -368,7 +372,7 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
                   const startAt = joined.length - r.text.split(/\s+/).length;
                   const number = r.off ? '–' : rows.slice(0, i + 1).filter(x => !x.off).length;
                   return (
-                    <Box component="li" key={i} sx={{ borderRadius: 1, bgcolor: open ? 'action.selected' : undefined }}>
+                    <Box component="li" key={i} data-selected={open || undefined} sx={{ borderRadius: 1, bgcolor: open ? 'action.selected' : undefined }}>
                       <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1 }}>
                         <Typography variant="caption" color="text.secondary" sx={{ minWidth: 22, textAlign: 'right', pt: 0.75 }}>{number}</Typography>
                         {joined.length > 0 ? (
