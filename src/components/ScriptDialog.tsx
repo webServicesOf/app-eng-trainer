@@ -4,7 +4,7 @@ import {
   ToggleButtonGroup, Typography, useMediaQuery, useTheme,
 } from '@mui/material';
 import { Article } from '../types';
-import { countJoins, mapSentences, mergeRows, parseScript, PreviewRow, rebaseRows, splitAtBreaks, splitRow, SplitMode, suggestTitle, toEditableText, toSentences } from '../utils/scriptParser';
+import { countJoins, HyphenWord, mapSentences, mergeRows, parseScript, PreviewRow, rebaseRows, splitAtBreaks, splitRow, SplitMode, suggestTitle, swapWord, toEditableText, toSentences } from '../utils/scriptParser';
 import { localDB } from '../services/database';
 import { newScriptId } from '../utils/scriptSync';
 import { youtubeId, youtubeTitle } from '../utils/youtube';
@@ -27,7 +27,7 @@ interface Props {
 }
 
 // 뒤로가기·새로고침으로 창이 닫혀도 쓰던 글을 잃지 않게 이 기기에 둔다
-interface Draft { text: string; title: string; mode: SplitMode; source: string; rows?: PreviewRow[] }
+interface Draft { text: string; title: string; mode: SplitMode; source: string; rows?: PreviewRow[]; flips?: string[] }
 const draftKey = (a?: Article | null) => `scriptDraft:${a?.id || 'new'}`;
 const readDraft = (a?: Article | null): Draft | null => { try { return JSON.parse(localStorage.getItem(draftKey(a)) || 'null'); } catch { return null; } };
 /** 제목을 직접 정하지 않아 첫 문장에서 따온 경우 */
@@ -42,6 +42,8 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
   const [error, setError] = useState('');
   const [source, setSource] = useState('');
   const [edits, setEdits] = useState<Partial<Record<SplitMode, { base: PreviewRow[]; rows: PreviewRow[] }>>>({}); // 미리보기에서 직접 고친 결과 (나누는 기준마다 따로)
+  const [flips, setFlips] = useState<string[]>([]); // 줄 끝 하이픈에서 이은 낱말 중 모양을 바꾼 것
+  const [allWords, setAllWords] = useState(false); // 이은 낱말을 모두 펼쳐 보기
   const [onlyOff, setOnlyOff] = useState(false); // 뺀 줄만 모아 보기
   const listRef = useRef<HTMLUListElement>(null);
   const focusNext = useRef(''); // 단추가 사라지는 조작 뒤 초점을 둘 자리
@@ -68,6 +70,8 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
     setMode(draft?.mode ?? (article ? 'line' : 'auto'));
     setSource(initialSource || draft?.source || article?.source || '');
     setEdits({});
+    setFlips(draft?.flips || []);
+    setAllWords(false);
     setSelected(-1);
     setOnlyOff(false);
     setError('');
@@ -76,8 +80,13 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
   }, [open, article?.id, initialSource]);
 
   const parsed = useMemo(
-    () => parseScript(text, mode, { editing: !!article && mode === 'line', speakers: article?.sentences.map(s => s.speaker || '').filter(Boolean) }),
-    [text, mode, article],
+    () => {
+      const p = parseScript(text, mode, { editing: !!article && mode === 'line', speakers: article?.sentences.map(s => s.speaker || '').filter(Boolean) });
+      const hyphenated = p.hyphenated.map(w => (flips.includes(w.hyphen) ? { ...w, kept: !w.kept } : w));
+      const rows = hyphenated.reduce((rs, w) => (flips.includes(w.hyphen) ? (w.kept ? swapWord(rs, w.solid, w.hyphen) : swapWord(rs, w.hyphen, w.solid)) : rs), p.rows);
+      return { ...p, hyphenated, rows };
+    },
+    [text, mode, article, flips],
   );
   // 본문을 건드리지 않았으면 다시 나누지 않는다 — 제목만 고쳤는데 문장 번호가 바뀌면 안 된다
   const untouched = !!article && text === original && mode === 'line';
@@ -110,6 +119,12 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
   const joins = countJoins(rows);
   const offCount = rows.filter(r => r.off).length;
   const setRows = (next: PreviewRow[]) => { setEdits(prev => ({ ...prev, [mode]: { base, rows: next } })); setSplitting(false); };
+  const flipWord = (w: HyphenWord) => {
+    const [from, to] = w.kept ? [w.hyphen, w.solid] : [w.solid, w.hyphen];
+    // 손으로 나누고 합친 것도 그대로 이어지게 함께 바꾼다
+    setEdits(prev => Object.fromEntries(Object.entries(prev).map(([k, e]) => [k, e && { base: swapWord(e.base, from, to), rows: swapWord(e.rows, from, to) }])));
+    setFlips(prev => (prev.includes(w.hyphen) ? prev.filter(x => x !== w.hyphen) : [...prev, w.hyphen]));
+  };
   const toggleRow = (i: number) => setRows(rows.map((r, k) => (k === i ? { ...r, off: !r.off } : r)));
   const previousOn = (i: number) => { let k = i - 1; while (k >= 0 && rows[k].off) k--; return k; };
   const mergeRow = (i: number) => {
@@ -152,8 +167,8 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
   useEffect(() => { if (!offCount) setOnlyOff(false); }, [offCount]); // 뺀 줄이 없어지면 모아 보기도 끝낸다
   useEffect(() => {
     if (!open) return;
-    if (text !== original || title !== originalTitle || edited) localStorage.setItem(draftKey(article), JSON.stringify({ text, title, mode, source, rows: edited ? rows : undefined }));
-  }, [open, text, title, mode, source, article, original, originalTitle, edited, rows]);
+    if (text !== original || title !== originalTitle || edited) localStorage.setItem(draftKey(article), JSON.stringify({ text, title, mode, source, rows: edited ? rows : undefined, flips }));
+  }, [open, text, title, mode, source, article, original, originalTitle, edited, rows, flips]);
   useEffect(() => {
     if (!open || !dirty) return;
     const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
@@ -176,6 +191,7 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
     setError('');
     setText(content);
     setEdits({});
+    setFlips([]);
     setMode('auto');
     if (!title.trim()) setTitle(file.name.replace(/\.[^.]+$/, ''));
   };
@@ -295,11 +311,21 @@ const ScriptDialog: React.FC<Props> = ({ open, article, initialSource, onClose, 
               </Box>
               <Typography variant="caption" color="text.secondary" component="p" sx={{ mb: 0.5 }}>
                 문장을 누르면 나누거나 합칠 수 있습니다.{offCount > 0 && ' 줄 그은 글은 학습에서 빠집니다. 저장하기 전에 ‘넣기’로 되살릴 수 있습니다.'}
-                {joins > 0 && !parsed.timestampsRemoved && ` ↵ ${joins}곳은 줄바꿈을 이어 붙인 자리입니다. 잘못 붙었으면 ‘줄바꿈대로 나누기’로${article ? '' : ', 가사나 목록이면 ‘한 줄에 한 문장’으로'} 고치세요.`}
+                {joins > 0 && !parsed.timestampsRemoved && ` ↵ ${joins}곳은 이어 붙인 줄바꿈입니다. 잘못 붙은 문장은 눌러서 ‘줄바꿈대로 나누기’${article ? '' : ', 가사나 목록이면 위의 ‘한 줄에 한 문장’'}.`}
                 {joins > 0 && parsed.timestampsRemoved && !parsed.noPunctuation && ' ↵는 자막 줄이 바뀌던 자리입니다. 문장을 누르면 ‘줄바꿈대로 나누기’로 나눌 수 있습니다.'}
-                {!untouched && parsed.hyphenated.length > 0 && ` 줄 끝 하이픈에서 이은 낱말: ${parsed.hyphenated.slice(0, 5).join(', ')}${parsed.hyphenated.length > 5 ? ` 외 ${parsed.hyphenated.length - 5}개` : ''}. 철자가 다르면 위 글상자에서 고치세요.`}
                 {lost > 0 && ' 글을 바꾼 자리의 문장은 새로 나눴습니다.'}
               </Typography>
+              {!untouched && parsed.hyphenated.length > 0 && (
+                <Box role="group" aria-label="줄 끝에서 이은 낱말" sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 0.5, mb: 0.5 }}>
+                  <Typography variant="caption" color="text.secondary">줄 끝에서 이은 낱말 (누르면 하이픈을 넣거나 뺍니다)</Typography>
+                  {(allWords ? parsed.hyphenated : parsed.hyphenated.slice(0, 4)).map(w => (
+                    <Button key={w.hyphen} size="small" variant="outlined" color="inherit" onClick={() => flipWord(w)} sx={{ textTransform: 'none', py: 0, minWidth: 0, minHeight: 32 }} aria-label={`${w.kept ? w.hyphen : w.solid}, ${w.kept ? `하이픈 빼기: ${w.solid}` : `하이픈 넣기: ${w.hyphen}`}`}>
+                      {w.kept ? w.hyphen : w.solid}
+                    </Button>
+                  ))}
+                  {!allWords && parsed.hyphenated.length > 4 && <Button size="small" onClick={() => setAllWords(true)}>외 {parsed.hyphenated.length - 4}개 보기</Button>}
+                </Box>
+              )}
               <Box component="ul" ref={listRef} sx={{ m: 0, p: 1, listStyle: 'none', maxHeight: { xs: 280, sm: 'max(200px, 34dvh)' }, overflowY: 'auto', border: 1, borderColor: 'divider', borderRadius: 1 }}>
                 {rows.map((r, i) => {
                   if (onlyOff && offCount > 0 && !r.off) return null;

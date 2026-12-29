@@ -1,4 +1,4 @@
-import { countJoins, parseScript, splitAtBreaks, mapSentences, splitSentences, suggestTitle, toEditableText, mergeRows, rebaseRows, splitRow } from './scriptParser';
+import { countJoins, parseScript, splitAtBreaks, mapSentences, splitSentences, suggestTitle, toEditableText, mergeRows, rebaseRows, splitRow, swapWord } from './scriptParser';
 
 const texts = (raw: string, mode?: 'auto' | 'line') => parseScript(raw, mode).sentences.map(s => s.text);
 
@@ -65,7 +65,7 @@ test('효과음·화자 표시·머리말은 문장이 아니다', () => {
 
 test('뉴스 기사와 메일', () => {
   expect(texts('City Opens New Park Downtown\nBy Sarah Mitchell, Staff Reporter\nDecember 28, 2026 | 3 min read\n\nThe park opened on\nMonday. Kids love it.\n\n© 2026 Daily Herald.\nAll rights reserved.')).toEqual(['City Opens New Park Downtown', 'The park opened on Monday.', 'Kids love it.']);
-  expect(texts('From: M W <m@example.com>\nSent: Monday\nTo: Tom\nSubject: Hi\n\n> Dear Tom,\n> How are you?\n\nSent from my iPhone')).toEqual(['Dear Tom, How are you?']);
+  expect(texts('From: M W <m@example.com>\nSent: Monday\nTo: Tom\nSubject: Hi\n\n> Dear Tom,\n> How are you?\n\nSent from my iPhone')).toEqual(['Dear Tom,', 'How are you?']);
   expect(texts('By the time we left, it was dark.\nMay I come in?')).toEqual(['By the time we left, it was dark.', 'May I come in?']);
 });
 
@@ -115,7 +115,7 @@ test('구두점 없는 자막은 줄 끝에서 나눈다', () => {
 });
 
 test('메일 인용·서명, 기자 줄, 자막 음악', () => {
-  expect(texts('FW: Fwd: Your flat\nFrom: R G <r@example.com>\nTo: K\nSubject: Your flat\n\nHello Jin,\nThank you for\nyour reply.\n\nRobert Green\nTel. 555-010-7788\n\nOn Tue, Dec 22, 2026 at 4:41 PM Jin wrote:\n> My old mail.')).toEqual(['Hello Jin, Thank you for your reply.']);
+  expect(texts('FW: Fwd: Your flat\nFrom: R G <r@example.com>\nTo: K\nSubject: Your flat\n\nHello Jin,\nThank you for\nyour reply.\n\nRobert Green\nTel. 555-010-7788\n\nOn Tue, Dec 22, 2026 at 4:41 PM Jin wrote:\n> My old mail.')).toEqual(['Hello Jin,', 'Thank you for your reply.']);
   expect(texts('City Opens Park\nBy Daniel Ortiz | Metro Desk\n\nThe park opened. Kids love it.')).toEqual(['City Opens Park', 'The park opened.', 'Kids love it.']);
   expect(parseScript('1\n00:00:01,000 --> 00:00:02,000\n♪ upbeat music ♪\n\n2\n00:00:03,000 --> 00:00:04,000\nMIKE: (sighs) Can you share your screen?').sentences.map(s => [s.speaker, s.text])).toEqual([['MIKE', 'Can you share your screen?']]);
   expect(texts('(Intro)\nhold me now\nunder the sky\n\n(Hook)\nwe run away\ntonight again')).toEqual(['hold me now', 'under the sky', 'we run away', 'tonight again']);
@@ -383,7 +383,7 @@ test('줄 끝 하이픈은 지우고, 하이픈을 쓰는 낱말은 남긴다', 
   ['after-noon', 'sub-marine', 'sav-ings', 're-turn', 'de-velopment', 'Grand-pa', 'dead-line', 'with-in', 'com-puters', 'on-line', 'birth-day', 'part-ner', 'high-er'].forEach(w => expect(join(w)).toBe(w.replace('-', '')));
   ['well-known', 'long-term', 'user-friendly', 'gluten-free', 'check-in', 'e-mail', 'part-time', 'ice-cold', 'on-call', 'up-to-date', 'oh-oh', 'T-shirt', 'twenty-five', 'mid-January'].forEach(w => expect(join(w)).toBe(w));
   expect(shown('I was going to-\nand then he left.')).toEqual(['I was going to- and then he left.']);
-  expect(parseScript('One windy after-\nnoon, he left.').hyphenated).toEqual(['afternoon']);
+  expect(parseScript('One windy after-\nnoon, he left.').hyphenated).toEqual([{ hyphen: 'after-noon', solid: 'afternoon', kept: false }]);
 });
 
 test('주소와 줄임말 뒤의 숫자를 바꾸거나 지우지 않는다', () => {
@@ -413,4 +413,19 @@ test('자막 형식이 달라도 시간 표시만 지우고 내용은 남긴다'
     });
   }));
   expect(shown('0:18\nit is a 20-\n0:21\nminute job.\n0:24\nThanks.')).toEqual(['it is a 20-minute job.', 'Thanks.']);
+});
+
+test('말이 끊긴 줄표와 대사 속 시각', () => {
+  expect(shown("0:01\nListen to me-\n0:03\nplease don't hang up.")).toEqual(["Listen to me- please don't hang up."]);
+  expect(shown("Listen to me-\nplease don't hang up.")).toEqual(["Listen to me- please don't hang up."]);
+  expect(shown('0:01\nif you only knew what I-\n0:03\nnever mind.')).toEqual(['if you only knew what I- never mind.']);
+  expect(shown('0:00\nso our shop opens at\n0:04\n7:30\n0:07\nand closes at nine').join(' ')).toBe('so our shop opens at 7:30 and closes at nine');
+  expect(shown('0:00\nhello\n0:04\n0:05\nyou there\n0:07\nand bye').join(' ')).toBe('hello you there and bye');
+  expect(shown("We're open Mon.-Fri. from 7 a.m. to noon.")).toEqual(["We're open Mon.-Fri. from 7 a.m. to noon."]);
+  expect(shown('Dear students,\nThank you for coming today.')).toEqual(['Dear students,', 'Thank you for coming today.']);
+});
+
+test('이은 낱말의 모양을 바꾼다', () => {
+  expect(swapWord([{ text: 'An icecream, icecreams.' }], 'icecream', 'ice-cream')[0].text).toBe('An ice-cream, icecreams.');
+  expect(shown('My house-\nboat is old. The houseboat sank.')).toEqual(['My houseboat is old.', 'The houseboat sank.']);
 });

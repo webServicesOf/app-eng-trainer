@@ -10,13 +10,16 @@ export interface PreviewRow {
   parts?: PreviewRow[]; // 합치기 전 줄들 — 같은 자리에서 다시 나누면 해석까지 되돌린다
 }
 
+/** 줄 끝 하이픈에서 이은 낱말의 두 모양. kept = 하이픈을 남겼다 */
+export interface HyphenWord { hyphen: string; solid: string; kept: boolean }
+
 export interface ParsedScript {
   rows: PreviewRow[];
   sentences: SentenceEntry[];
   timestampsRemoved: boolean;
   translations: number; // 해석으로 붙인 문장 수
   noiseRemoved: boolean; // [Music] 같은 효과음 표시를 지웠다
-  hyphenated: string[]; // 줄 끝 하이픈에서 이어 붙인 낱말 — 틀릴 수 있어 화면에 보여 준다
+  hyphenated: HyphenWord[]; // 줄 끝 하이픈에서 이어 붙인 낱말 — 틀릴 수 있어 화면에서 바꿀 수 있게 한다
   noPunctuation: boolean; // 마침표가 없어 말 덩어리로 나눴다 — 화면에서 안내
 }
 
@@ -110,6 +113,7 @@ export function splitSentences(text: string): string[] {
         const nextStarts = SENTENCE_STARTER.test(next);
         if (/^[a-z]$/.test(word) && !LETTER_NOUN.test(t.slice(from, m.index)) && word !== 'i' && (!nextStarts || /^[A-Z]\./.test(next))) continue; // 이니셜 "J. Smith"
         if (/^[ap]\.m$/.test(word) && /^["'“‘(]?[A-Z]/.test(next) && !ZONE_OR_DATE.test(next)) { /* 5 p.m. Please stay. — 문장 끝 */ }
+        else if (!nextStarts && (/^(?:mon|tues?|wed|thu(?:rs?)?|fri)$/.test(word) || /\.\s?[-–]\s?(?:sat|sun)$/i.test(t.slice(from, m.index)))) continue; // Mon.-Fri. from 7
         else if (ABBREVIATIONS.has(word) || INITIALISM.test(word)) {
           if (NUMERIC_ABBREVIATIONS.has(word)) { if (/^\d/.test(next)) continue; }
           else if (!((MAY_END_SENTENCE.has(word) || INITIALISM.test(word)) && nextStarts)) continue;
@@ -206,36 +210,46 @@ const endsSentence = (t: string) => /[.!?…]["'”’)\]]*$/.test(t) || /[\ud83
 const startsLower = (t: string) => /^["'“‘(]?[a-z]/.test(t);
 
 // 줄 끝 하이픈은 대개 낱말을 자른 자리다(infor-/mation). 원래 하이픈을 쓰는 모양일 때만 남긴다(well-/known, gluten-/free)
-const HYPHEN_HEAD = /(?:^|[\s\-"'“‘(])(?:[b-hj-np-z]|well|self|non|half|long|short|high|low|old|new|full|part|real|hard|easy|good|best|ever|never|ill|semi|anti|multi|cross|mid|user|decision|problem|check|hands|sign|log|follow|north|south|two|three|four|five|six|seven|eight|nine|one|first|second|third|(?:twen|thir|for|fif|six|seven|eigh|nine)ty)-$/i;
+const HYPHEN_HEAD = /(?:^|[\s\-"'“‘(])(?:open|ice|[b-hj-np-z]|well|self|non|half|long|short|high|low|old|new|full|part|real|hard|easy|good|best|ever|never|ill|semi|anti|multi|cross|mid|user|decision|problem|check|hands|sign|log|follow|north|south|two|three|four|five|six|seven|eight|nine|one|first|second|third|(?:twen|thir|for|fif|six|seven|eigh|nine)ty)-$/i;
 const HYPHEN_TAIL = /^(?:free|friendly|based|made|making|term|known|paced|in|up|off|of|the|and|old|year|years|style|class|level|seller|selling|carb|speaking|looking|working|minute|hour|week|month|mile|sized|mail|quality|specific|related|driven|oriented|law|huh|call|cold|new|effective|efficient|founders?|workers?|minded|headed|handed|haired|eyed|blown|dried|baked|rich|heavy|saving|consuming|priced|quality|wide)\b/;
 const SUFFIX = /^(?:er|est|ern|ness|ing|ish|ly|al|ity|ment|tion|sion|able|ible|ous|ive|ed|en|es|ary|dle|ner|nar|light|lights|way|ways|night|noon|line|lines|land|bye|theless|self|selves)\b/;
 // 하이픈 없이 한 낱말로 쓰는 앞토막: with-/in, birth-/day, some-/time
 const CLOSED_HEAD = /(?:^|\s)(?:with|some|any|every|birth|yester|sun|mon|tues|wednes|thurs|fri|satur|holi|life|home|through|over|under|be|al|un|web|week|day|cer|cap|moun|ob|cur|foun|main|re|cot|but|les|rea|sea|gar|hid|kit|chil|wo|hap|lis|sud|gol)-$/i;
 // 말이 끊긴 자리("I was going to- / and then")는 낱말을 자른 자리가 아니다
-const NEW_CLAUSE = /^(?:and|but|so|or|then|i|you|he|she|we|they|it|the|a|this|that|what|wait|no|yes)(?=[\s,.!?]|$)/i;
+const NEW_CLAUSE = /^(?:and|but|so|or|then|i|i'm|you|he|she|we|they|it|the|a|this|that|what|wait|no|yes|please|never|stop|don't|just|hey|oh|listen|let|let's|not|me|my|your|because|if|when|where|how|why)(?=[\s,.!?]|$)/i;
+const ENDED_WORD = /(?:^|\s)(?:I|what|you|him|them|they|don't|didn't|can't|won't|please|wait|just|that|this|about|because|really)-$/i;
+const SPLIT_PAIR = /(?:^|\s)(?:al-so|(?:some|any|every|no|else)-(?:what|how|where|when))\b/i; // al-/so는 끊긴 말이 아니라 한 낱말
+// 홀로는 낱말이 아닌 앞토막
+const WORD_PIECE = /(?:^|\s)(?:re|al|un|de|dis|com|con|sub|infor|impor|inter|ques|cer|moun|cur|foun|les|chil|hap|lis|gol|exer|expe|appoint)-$/i;
 const HYPHEN_PREFIX = /(?:^|\s)(?:[A-Z]|mid|post|pre|non|anti|pro|ex|all|trans|un)-$/i;
 const URL_TAIL = /(?:^|[\s(<])(?:https?:\/\/|www\.)\S*$|\S@\S*$/i;
 const TLD = /^\.?(?:com|org|net|edu|gov|kr|io|co|ai|app|uk|me|tv)\b/;
 const isUrlPiece = (t: string) => /^[^\s]*[@/][^\s]*|^[\w-]+\.[a-z]{2,}/i.test(t);
 /** 줄 끝에서 잘린 낱말을 이은 결과. 이을 자리가 아니면 null */
-function glueWord(prev: string, next: string): string | null {
+function glueWord(prev: string, next: string, spoken: boolean): string | null {
   const word = next.split(/\s/)[0];
   if (/^[A-Z]/.test(next)) return HYPHEN_PREFIX.test(prev) || HYPHEN_TAIL.test(word.toLowerCase()) ? prev + next : null;
-  if (NEW_CLAUSE.test(next)) return null;
+  const echo = (prev.match(/([A-Za-z]+)-$/) || ['', ''])[1].toLowerCase();
+  if (echo && echo === word.toLowerCase().replace(/[^a-z]/g, '') && !/^(?:me|i|you|we|the|to|it)$/.test(echo)) return prev + next; // oh-/oh
+  const pair = `${prev.split(/\s+/).pop()}${word}`;
+  if (SPLIT_PAIR.test(pair)) return prev.slice(0, -1) + next;
+  if (NEW_CLAUSE.test(next) || ENDED_WORD.test(prev)) return null;
   if (isUrlPiece(word)) return prev + next;
   if (/-/.test(word)) return prev + next; // up-/to-date, black-/and-white
   const head = (prev.match(/([A-Za-z]+)-$/) || ['', ''])[1].toLowerCase();
   if (head && word.toLowerCase().startsWith(head)) return prev + next; // oh-/oh, bye-/bye
   if (/[A-Za-z]+-[A-Za-z]+-$/.test(prev)) return prev + next; // state-of-/the
   const keep = !SUFFIX.test(word) && (HYPHEN_HEAD.test(prev) || (HYPHEN_TAIL.test(word) && !CLOSED_HEAD.test(prev)));
-  return keep ? prev + next : prev.slice(0, -1) + next;
+  if (keep) return prev + next;
+  return spoken && !WORD_PIECE.test(prev) ? null : prev.slice(0, -1) + next; // 자막은 낱말 가운데서 줄을 바꾸지 않는다: "Listen to me- / please"
 }
 /** 낱말이나 숫자 가운데서 바뀐 줄을 잇는다. 이을 자리가 아니면 null */
-function glue(prev: string, next: string): string | null {
+function glue(prev: string, next: string, spoken: boolean): string | null {
   // 주소·이메일은 가운데 빈칸이 들어가면 못 쓴다
   if (URL_TAIL.test(prev)) {
     if (/[@=&?_-]$/.test(prev) && /^[\w%]/.test(next)) return prev + next;
     if (/\/$/.test(prev) && /^[a-z\d%]/.test(next) && !NEW_CLAUSE.test(next) && !/^(?:to|for|if|when|before|after|by|in|on|at|with|is|are)\b/.test(next)) return prev + next;
+    if (/www\.[\w-]+$/i.test(prev) && /^[\w-]+\.[a-z]{2,}/.test(next)) return prev + next; // www.city/tram.example
     if (/(?:^|[\s/(])www\.$/i.test(prev) && /^\w/.test(next)) return prev + next;
     if (/\.$/.test(prev) ? TLD.test(next) : /^\.[a-z]{2,}/.test(next)) return prev + next;
   }
@@ -243,7 +257,11 @@ function glue(prev: string, next: string): string | null {
   if (/\bU\.$/.test(prev) && /^[SK]\./.test(next)) return prev + next;
   if (/[$₩€£]\d+\.$/.test(prev) && /^\d+[MBK]\b/.test(next)) return prev + next;
   if (/[A-Za-z]\/$/.test(prev) && !URL_TAIL.test(prev) && /^[A-Za-z]/.test(next)) return prev + next; // and/ or
-  if (/[A-Za-z]-$/.test(prev) && /^[A-Za-z]/.test(next)) return glueWord(prev, next);
+  if (/[A-Za-z]-$/.test(prev) && /^[A-Za-z]/.test(next)) return glueWord(prev, next, spoken);
+  if (/(?:^|\s)(?:[A-Z]+|mid|post|pre)-$/i.test(prev) && /^\d/.test(next)) return prev + next; // mid-/2027, COVID-/19
+  if (/[$₩€£]$/.test(prev) && /^\d/.test(next)) return prev + next;
+  if (/[a-z]\.$/.test(prev) && /^(?:com|org|net|edu|gov|co\.kr)\b/.test(next)) return prev + next; // example./com
+  if (/\b(?:to|at|email|mail|contact)\s+[\w.-]+\.$/i.test(prev) && /^[\w.-]+@[\w-]+\./.test(next)) return prev + next; // margaret./wilson@example.com
   if (/\d-$/.test(prev) && /^[a-z]/.test(next)) return prev + next; // 20-/minute
   if (/\d[-–/]$/.test(prev) && /^\d/.test(next)) return prev + next;
   if (/\d,$/.test(prev) && /^\d{3}\b/.test(next)) return prev + next;
@@ -255,9 +273,12 @@ function glue(prev: string, next: string): string | null {
 // 시간 표시처럼 생겼지만 읽을 내용인 줄의 앞에 붙이는 표시 (입력에 있던 같은 글자는 먼저 지운다)
 const KEEP = '\u200b';
 /** 토막 난 줄을 앞줄에 붙인다. 자막에서는 사이에 낀 시간 표시·빈 줄을 건너뛴다 */
-function glueLines(src: string[], isSubtitle: boolean, stripTimes: boolean, words: string[]): string[] {
+function glueLines(src: string[], isSubtitle: boolean, stripTimes: boolean, words: HyphenWord[]): string[] {
   const out: string[] = [];
   let last = -1; // 바로 앞 본문 줄의 자리
+  const spoken = isSubtitle || stripTimes;
+  const whole = ` ${src.join(' \n ').toLowerCase().replace(/[^a-z'’\-\s]/g, ' ')} `;
+  const has = (w: string) => whole.includes(` ${w.toLowerCase()} `);
   src.forEach((line, i) => {
     const between = isSubtitle
       ? !line.trim() || CUE_TIMING.test(line) || (/^\s*\d+\s*$/.test(line) && CUE_TIMING.test(src[i + 1] || ''))
@@ -266,10 +287,15 @@ function glueLines(src: string[], isSubtitle: boolean, stripTimes: boolean, word
     const next = (stripTimes ? line.replace(LEADING_TIME, '') : line).replace(KEEP, '').trim();
     // "0:18 a.m. and close" — 앞줄이 숫자로 끝났으면 0:18은 시간 표시다
     const halfDay = stripTimes && last >= 0 && /\d$/.test(out[last].trimEnd()) && line.match(/^\s*(?:\d{1,2}:)?\d{1,2}:\d{2}\s+([ap]\.?m\b.*)$/i);
-    const joined = last < 0 ? null : halfDay ? `${out[last].trimEnd()} ${halfDay[1]}` : glue(out[last].trimEnd(), next);
-    if (joined !== null && /[A-Za-z]-$/.test(out[last].trimEnd())) {
-      const word = joined.slice(out[last].trimEnd().lastIndexOf(' ') + 1).split(/\s/)[0].replace(/[.,!?;:"”’)]+$/, '');
-      if (!words.includes(word)) words.push(word);
+    let joined = last < 0 ? null : halfDay ? `${out[last].trimEnd()} ${halfDay[1]}` : glue(out[last].trimEnd(), next, spoken);
+    const head = last >= 0 ? out[last].trimEnd().match(/[A-Za-z][A-Za-z'’-]*-$/)?.[0] : undefined;
+    const tail = next.match(/^[A-Za-z][A-Za-z'’-]*(?=$|[\s.,!?;:"”)…])/)?.[0];
+    if (joined !== null && !spoken && head && tail && !URL_TAIL.test(out[last].trimEnd())) {
+      const hyphen = head + tail;
+      const solid = head.slice(0, -1) + tail;
+      const start = out[last].trimEnd().slice(0, -head.length);
+      if (has(hyphen) !== has(solid)) joined = start + (has(hyphen) ? hyphen : solid) + next.slice(tail.length);
+      if (!words.some(w => w.hyphen === hyphen)) words.push({ hyphen, solid, kept: joined.startsWith(start + hyphen) });
     }
     if (joined === null) { out.push(line); last = out.length - 1; } else out[last] = joined;
   });
@@ -281,7 +307,16 @@ function keepSpokenTimes(src: string[]): string[] {
   const alone = (l: string) => LEADING_TIME.test(l) && !l.replace(LEADING_TIME, '').trim();
   const own = src.filter(alone).length;
   if (own < 2 || own < src.filter(l => LEADING_TIME.test(l)).length * 0.6) return src;
-  return src.map((l, i) => (i > 0 && alone(src[i - 1]) && LEADING_TIME.test(l) && !alone(l) ? KEEP + l : l));
+  const seconds = (l: string) => (l.match(/\d{1,2}(?::\d{2})+/)?.[0] || '').split(':').reduce((n, x) => n * 60 + Number(x), 0);
+  let stamped = false; // 바로 윗줄이 시간 표시였는지
+  return src.map((l, i) => {
+    if (!LEADING_TIME.test(l)) { stamped = false; return l; }
+    // 시각만 있는 줄("7:30")도 앞뒤 시간 표시 사이에 들지 않으면 대사다
+    const next = src[i + 1] || '';
+    const spokenTime = stamped && (!alone(l) || ((!next || alone(next)) && (seconds(l) < seconds(src[i - 1]) || (!!next && seconds(l) > seconds(next)))));
+    stamped = alone(l) && !spokenTime;
+    return spokenTime ? KEEP + l : l;
+  });
 }
 
 /** 대본 창에서 이미 저장한 대본을 고칠 때는 아무 줄도 자동으로 빼지 않는다 */
@@ -296,7 +331,7 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
   const timedLines = pasted.filter(l => LEADING_TIME.test(l)).length;
   const stripTimes = !editing && !isSubtitle && timedLines >= 2 && timedLines >= filled * 0.2;
   const spoken = isSubtitle || stripTimes; // 자막은 줄이 말 중간에서 끊긴다
-  const hyphenated: string[] = [];
+  const hyphenated: HyphenWord[] = [];
   const src = editing ? pasted : glueLines(stripTimes ? keepSpokenTimes(pasted) : pasted, isSubtitle, stripTimes, hyphenated);
   const headerLines = src.filter(l => EMAIL_HEADER.test(l.replace(/^[>\s]+/, ''))).length;
   const pagePrefixes = src.filter(l => PAGE_PREFIX.test(l.trim())).length;
@@ -469,6 +504,7 @@ export function parseScript(raw: string, mode: SplitMode = 'auto', { editing = f
   /** 앞줄과 이어진 글인지. 폭에 맞춰 접힌 줄만 잇고, 따로 쓴 줄(제목·사진 설명·낱말)은 나눈다 */
   const continues = (prev: string, line: Line) => {
     const next = line.text;
+    if (!spoken && /^(?:Dear|Hi|Hello)\s[\w .'’]{1,30},$/.test(prev) && /^[A-Z]/.test(next)) return false; // 메일 인사말
     if (count(prev, /["“”]/g) % 2 === 1) return true;
     const last = prev.split(/\s+/).pop() || '';
     if (endsSentence(prev)) {
@@ -642,6 +678,12 @@ export function rebaseRows(before: PreviewRow[], edited: PreviewRow[], after: Pr
     for (let k = a + 1; k <= b; k++) replaced.set(to + k - a, []);
   }
   return { rows: replaced.size ? after.flatMap((r, i) => replaced.get(i) ?? [{ ...r, from: [i, i] as [number, number] }]) : after, lost };
+}
+
+/** 이은 낱말의 모양을 미리보기 전체에서 바꾼다 (icecream ↔ ice-cream) */
+export function swapWord(rows: PreviewRow[], from: string, to: string): PreviewRow[] {
+  const word = new RegExp(`(^|[^A-Za-z'’-])${from}(?![A-Za-z-])`, 'g');
+  return rows.map(r => ({ ...r, text: r.text.replace(word, (_, before) => before + to), ...(r.parts ? { parts: swapWord(r.parts, from, to) } : {}) }));
 }
 
 /** 아직 이어 붙어 있는 줄바꿈 수 */
