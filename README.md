@@ -24,7 +24,7 @@ npm start
 - **단어 단위 오디오 Seek**: MP3를 문장/단어 단위로 탐색, 실시간 단어 하이라이트 (WebAudio API)
 - **YouTube 실시간 싱크**: source URL이 있는 아티클은 YouTube IFrame 임베드 + 100ms 폴링으로 문장/단어 동기화
 - **대본 학습**: 영상 없이 영어 글만 붙여넣어 듣고 따라 말하기 (로그인 불필요)
-- **Blind 모드**: 글자를 가리고 듣기, 읽는 자리만 배경색으로 표시
+- **Blind 모드**: 글자를 가리고 듣기, 재생 중 읽는 단어만 글자 표시
 - **Spaced Repetition**: 아티클별 reviewInterval / nextReviewDate 기반 복습 관리
 - **Lazy Loading**: `index.json` 매니페스트로 앱 시작 시 1회 다운로드 → 개별 아티클은 on-demand 로드
 - **자동 저장**: 변경 사항을 감지해 1초 뒤 Drive에 저장 (삭제만 확정 절차)
@@ -61,7 +61,7 @@ src/
 │   └── SavedSentencesScreen.tsx    # 저장된 문장 목록
 ├── services/
 │   ├── googleDriveService.ts       # Drive CRUD, index 관리, self-healing rebuild
-│   ├── audioSeekService.ts         # WebAudio 재생, 문장/단어 seek, 재생속도
+│   ├── audioSeekService.ts         # WebAudio 재생, 문장/단어 seek, 재생속도(음높이 유지)
 │   ├── database.ts                 # IndexedDB (Dexie) MP3 캐시
 │   ├── googleSheetsService.ts      # Google Sheets 연동 (legacy)
 │   └── googleCloudTtsService.ts    # Cloud TTS (legacy)

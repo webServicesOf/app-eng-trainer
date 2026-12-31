@@ -174,7 +174,9 @@ Primary study screen (`/learn-audio/:id`). Plays MP3 (WebAudio) or YouTube IFram
 - 새로고침 직전 위치는 `sessionStorage pos:<id>`가 우선.
 - 문장 일부만 여는 모드(`sentences=`, `start/end`)에서 고친 내용은 `toRealIndex`로 전체 문장에 반영한다 — 일부만 저장하면 원본이 잘린다.
 
-**Blind mode**: 모든 단어를 가리고, 읽는 자리는 배경색으로만 표시.
+**Blind mode**: 단어를 가리되, 재생 중 읽는 단어만 글자를 보여 준다(영상·대본 화면 공통).
+
+**배속**: MP3는 `utils/timeStretch.ts`(WSOLA)로 재생할 구간의 길이만 바꿔 1배로 튼다 — `playbackRate`를 쓰면 목소리 높이가 변한다. 위치 계산은 원본 초 기준.
 
 **버튼 숨기고 문장만 보기**: 헤더·진행바·패드를 숨기고 글자를 키움. "버튼 보이기"만 남음. 단축키·녹음 패널 유지. `minimalMode` pref, 패드 표시 설정(`showControls`)과 별개.
 

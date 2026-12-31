@@ -1415,8 +1415,8 @@ const AudioLearningScreen: React.FC = () => {
                       {words.map((word, wIdx) => {
                         const isActiveWord = isActiveSent && activeWordIdx === wIdx;
                         let color: string;
-                        if (isBlindMode) color = 'transparent'; // 읽는 자리는 배경으로만 알려 준다
-                        else if (isActiveWord) color = theme.palette.primary.dark;
+                        if (isActiveWord) color = theme.palette.primary.dark; // 가리기 중에도 읽는 단어는 보인다
+                        else if (isBlindMode) color = 'transparent';
                         else color = hasActiveAnySent ? '#6d7486' : theme.palette.text.primary; // 재생 중에만 나머지 단어를 흐리게
                         return (
                           <span
@@ -1429,7 +1429,7 @@ const AudioLearningScreen: React.FC = () => {
                               display: 'inline',
                               backgroundColor: isActiveWord ? 'rgba(47,91,215,.14)' : 'transparent',
                               borderRadius: 4,
-                              textShadow: isBlindMode ? '0 0 8px rgba(0,0,0,0.3)' : 'none',
+                              textShadow: isBlindMode && !isActiveWord ? '0 0 8px rgba(0,0,0,0.3)' : 'none',
                               cursor: sent.words?.[wIdx] ? 'pointer' : 'default',
                             }}
                           >

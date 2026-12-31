@@ -301,9 +301,9 @@ const SentenceLearningScreen: React.FC = () => {
                           onClick={() => speak(i, wi)}
                           sx={{
                             cursor: 'pointer', borderRadius: 0.5, transition: 'color .12s, background-color .12s',
-                            color: isBlind ? 'transparent' : on ? 'primary.dark' : isPlaying ? '#6d7486' : 'text.primary',
+                            color: on ? 'primary.dark' : isBlind ? 'transparent' : isPlaying ? '#6d7486' : 'text.primary',
                             bgcolor: on ? 'rgba(47,91,215,.14)' : 'transparent',
-                            textShadow: isBlind ? '0 0 9px rgba(28,34,48,.45)' : 'none',
+                            textShadow: isBlind && !on ? '0 0 9px rgba(28,34,48,.45)' : 'none',
                           }}
                         >
                           {w}
