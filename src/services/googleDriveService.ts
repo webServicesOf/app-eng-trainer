@@ -1,4 +1,4 @@
-import { AudioArticle, ArticleSummary, ExprTag, Playlist, SentenceEntry, SubDeckReview, TranscriptVariants, VariantKey } from '../types';
+import { Article, AudioArticle, ArticleSummary, ExprTag, Playlist, SentenceEntry, SubDeckReview, TranscriptVariants, VariantKey } from '../types';
 import { hasVariants, foldActive, applyVariant } from '../utils/variants';
 
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
@@ -27,6 +27,11 @@ interface AudioArticleMeta {
   reviewInterval?: number;
   createdAt: string;
   lastAccessed: string;
+}
+
+export interface ScriptsFile {
+  scripts: Article[];
+  deleted: Record<string, number>;
 }
 
 class DriveAuthError extends Error {
@@ -481,6 +486,20 @@ export class GoogleDriveService {
     if (!file) return null;
     const blob = await this.downloadFile(file.id);
     return JSON.parse(await blob.text());
+  }
+
+  /** 직접 추가한 대본 묶음 (sys/scripts.json). deleted = 삭제한 대본 id → 삭제 시각(ms) */
+  async loadScripts(): Promise<ScriptsFile | null> {
+    const { sys } = await this.ensureFolders();
+    const file = (await this.listFilesIn(sys)).find((f) => f.name === 'scripts.json');
+    if (!file) return null;
+    return JSON.parse(await (await this.downloadFile(file.id)).text());
+  }
+
+  async saveScripts(scripts: ScriptsFile): Promise<void> {
+    const { sys } = await this.ensureFolders();
+    const existing = (await this.listFilesIn(sys)).find((f) => f.name === 'scripts.json');
+    await this.uploadFile('scripts.json', JSON.stringify(scripts), 'application/json', sys, existing?.id);
   }
 
   // ── index.json manifest ─────────────────────────────

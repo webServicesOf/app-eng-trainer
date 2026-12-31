@@ -26,3 +26,6 @@ yarn-error.log*
 .env.production
 .vercel
 __pycache__/
+
+# Playwright MCP 콘솔 기록
+.playwright-mcp/

@@ -26,6 +26,13 @@ import {
   ListItem,
   ListItemButton,
   ListItemText,
+  ListItemIcon,
+  Divider,
+  Menu,
+  Snackbar,
+  Tooltip,
+  ToggleButton,
+  ToggleButtonGroup,
 } from '@mui/material';
 import {
   Delete as DeleteIcon,
@@ -37,8 +44,6 @@ import {
   CheckBoxOutlineBlank,
   SelectAll,
   DeleteSweep,
-  Upload as UploadIcon,
-
   DoneAll as DoneAllIcon,
   Save as SaveIcon,
   Bookmark,
@@ -49,21 +54,34 @@ import {
   Close as CloseIcon,
   ArrowUpward,
   ArrowDownward,
-  SortByAlpha,
   Star as StarIcon,
   StarBorder as StarBorderIcon,
   Search as SearchIcon,
+  MoreVert as MoreIcon,
+  AccountCircle as AccountIcon,
+  Notes as NotesIcon,
+  EventRepeat as IntervalIcon,
+  Undo as UndoIcon,
+  TableChart as SheetIcon,
 } from '@mui/icons-material';
 import { useAppStore } from '../stores/appStore';
-import { SavedSentence, AudioArticle, ExprTag, Playlist, SentenceEntry, TranscriptVariants, VariantKey } from '../types';
+import { Article, SavedSentence, AudioArticle, ExprTag, Playlist, SentenceEntry, TranscriptVariants, VariantKey } from '../types';
 import { applyVariant } from '../utils/variants';
 import { localDB } from '../services/database';
 import { googleCloudTtsService } from '../services/googleCloudTtsService';
 import { GoogleDriveService, DriveAuthError } from '../services/googleDriveService';
 import { usePersistedState } from '../utils/uiPrefs';
+import { itemPath, kindLabel, orderedItems, playItems } from '../utils/playlist';
+import { youtubeId } from '../utils/youtube';
+import HeaderButton from '../components/HeaderButton';
+import TextSizeControl from '../components/TextSizeControl';
+import ScriptDialog from '../components/ScriptDialog';
 
 // yt2mp3 폴더에서 감지한 변형 파일들
 type VariantFiles = { vtt?: File; whisperx?: File; legacy?: File; meta?: File };
+
+// 제목은 두 줄까지 보여 준다
+const TWO_LINES = { fontWeight: 600, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', overflowWrap: 'anywhere' } as const;
 
 export const HomeScreen: React.FC = () => {
   const navigate = useNavigate();
@@ -91,18 +109,19 @@ export const HomeScreen: React.FC = () => {
     cycleReviewInterval,
     loadSubDecks,
     deleteSubDeck,
-    dirtyAudioIds,
     pendingDeleteIds,
+    saveFailed,
     saveDirtyArticles,
+    patchArticleSummary,
     updateSavedSentenceIndices,
     toggleSavedDeck,
     triggerLogin,
     playlists,
     setPlaylists,
-    playlistsDirty,
     pendingDeletePlaylistIds,
     togglePlaylistDelete,
     toggleStarArticle,
+    syncScripts,
   } = useAppStore();
 
   const [spreadsheetId, setSpreadsheetId] = useState('');
@@ -128,13 +147,13 @@ export const HomeScreen: React.FC = () => {
     return ids;
   }, [audioArticles, subDecks]);
   const [loadingSaved, setLoadingSaved] = useState(false);
-  const [pendingUnsaveSentences, setPendingUnsaveSentences] = useState<Set<string>>(new Set());
   const [savedManagementMode, setSavedManagementMode] = useState(false);
   const [selectedSentences, setSelectedSentences] = useState<Set<string>>(new Set());
   const [difficultyFilter, setDifficultyFilter] = useState<string>('all');
   const [lengthFilter, setLengthFilter] = useState<string>('all');
   const [fetchModeDialogOpen, setFetchModeDialogOpen] = useState(false);
   const [settingsDialogOpen, setSettingsDialogOpen] = useState(false);
+  const [advancedSettings, setAdvancedSettings] = useState(false);
   const [ttsApiKey, setTtsApiKey] = useState('');
   const [driveFolderName, setDriveFolderName] = useState('eng-trainer');
   const [sheetTabs, setSheetTabs] = useState<string[]>([]);
@@ -160,6 +179,21 @@ export const HomeScreen: React.FC = () => {
   const [deleteAnchorId, setDeleteAnchorId] = useState<string | null>(null); // shift-click 범위 삭제 기준점 (오디오 탭)
   const plScrolledRef = useRef(false); // 다이얼로그 열릴 때 last video 중앙 스크롤 1회 가드
   useEffect(() => { setAddAnchorId(null); setPlSearch(''); plScrolledRef.current = false; }, [editingPlaylistId]);
+
+  const [scriptDialog, setScriptDialog] = useState<{ article: Article | null; source?: string } | null>(null); // article 없으면 새 대본
+  const [rowMenu, setRowMenu] = useState<{ kind: 'audio' | 'article' | 'subdeck'; id: string; anchor: HTMLElement } | null>(null);
+  const [accountAnchor, setAccountAnchor] = useState<HTMLElement | null>(null);
+  const [notice, setNotice] = useState('');
+  const [undo, setUndo] = useState<{ message: string; run: () => Promise<void> } | null>(null); // 방금 한 삭제·빼기 되돌리기
+  const [videoLink, setVideoLink] = useState('');
+  const [folderUpload, setFolderUpload] = usePersistedState<boolean>('folderUpload', false); // 음성 폴더 올리기 펼침
+  type ReviewType = 'article' | 'audio' | 'subdeck' | 'saved-sentences' | 'script-saved';
+  const [intervalMenu, setIntervalMenu] = useState<{ type: ReviewType; id: string; anchor: HTMLElement; current: number } | null>(null);
+  const titleRef = useRef<HTMLHeadingElement | null>(null);
+  useEffect(() => { titleRef.current?.focus({ preventScroll: true }); }, []); // 낭독기·키보드가 이 화면에서 시작하도록
+  const closeRowMenu = () => setRowMenu(null);
+
+  const [audioLoadedOnce, setAudioLoadedOnce] = useState(false); // 첫 목록 응답 전에는 '없음'이라고 말하지 않는다
 
   // login is now global — use triggerLogin from store
   const login = useCallback(() => {
@@ -205,7 +239,9 @@ export const HomeScreen: React.FC = () => {
       } catch { /* ignore settings load failure */ }
       // Load audio articles + subdecks
       await loadAudioArticles();
+      setAudioLoadedOnce(true);
       await loadSubDecks();
+      await syncScripts();
     };
     init();
   }, [isAuthenticated, accessToken]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -219,10 +255,9 @@ export const HomeScreen: React.FC = () => {
 
   const handleSaveAllSettings = async () => {
     // TTS API key (local only — sensitive)
-    if (ttsApiKey.trim()) {
-      googleCloudTtsService.setApiKey(ttsApiKey);
-      localStorage.setItem('google_cloud_tts_api_key', ttsApiKey);
-    }
+    // 비우고 저장하면 기본 음성으로 돌아간다
+    googleCloudTtsService.setApiKey(ttsApiKey.trim());
+    if (!ttsApiKey.trim()) localStorage.removeItem('google_cloud_tts_api_key');
     // Drive folder name
     if (driveFolderName.trim()) {
       localStorage.setItem('drive_folder_name', driveFolderName);
@@ -271,17 +306,7 @@ export const HomeScreen: React.FC = () => {
       await saveAudioArticle({ ...aa, title: trimmed, lastAccessed: new Date() } as AudioArticle);
     } else {
       // SummaryArticle — index-only update via Drive, never write empty sentences
-      if (accessToken) {
-        const drive = new GoogleDriveService(accessToken);
-        const summaries = await drive.loadIndex();
-        if (summaries) {
-          const idx = summaries.findIndex(s => s.id === id);
-          if (idx >= 0) {
-            summaries[idx] = { ...summaries[idx], title: trimmed, lastAccessed: new Date().toISOString() };
-            await drive.saveIndex(summaries);
-          }
-        }
-      }
+      await patchArticleSummary(id, { title: trimmed, lastAccessed: new Date().toISOString() });
       await loadAudioArticles();
     }
     // Update SubDeck titles
@@ -399,7 +424,7 @@ export const HomeScreen: React.FC = () => {
   const handleUploadAudioArticle = async () => {
     const hasJson = uploadVariantFiles && (uploadVariantFiles.vtt || uploadVariantFiles.whisperx || uploadVariantFiles.legacy);
     if (!uploadMp3File || !hasJson || !uploadTitle.trim()) {
-      alert('제목, MP3, sentences 파일 모두 필요합니다. 로컬에서 yt2mp3 실행 후 업로드하세요.');
+      setNotice('제목, MP3, sentences 파일 모두 필요합니다. 로컬에서 yt2mp3 실행 후 업로드하세요.');
       return;
     }
 
@@ -414,7 +439,7 @@ export const HomeScreen: React.FC = () => {
           const drive = new GoogleDriveService(accessToken);
           const fileIds = await drive.listDataFileIds();
           if (await updateTagsFor(drive, fileIds, existing.id, uploadVariantFiles.meta)) {
-            alert(`"${title}" 이미 존재 — 태그만 갱신했습니다.`);
+            setNotice(`"${title}" 이미 존재 — 태그만 갱신했습니다.`);
             setUploadMp3File(null);
             setUploadVariantFiles(null);
             setUploadTitle('');
@@ -423,7 +448,7 @@ export const HomeScreen: React.FC = () => {
             return;
           }
         }
-        alert(`"${title}" 이미 존재 — 스킵. 새로 올리려면 제목을 바꾸세요.`);
+        setNotice(`"${title}" 이미 존재 — 스킵. 새로 올리려면 제목을 바꾸세요.`);
         return;
       }
 
@@ -436,7 +461,7 @@ export const HomeScreen: React.FC = () => {
       setUploadDialogOpen(false);
     } catch (error) {
       console.error('Upload failed:', error);
-      alert('업로드 실패: ' + (error instanceof Error ? error.message : 'Unknown error'));
+      setNotice('업로드 실패: ' + (error instanceof Error ? error.message : 'Unknown error'));
     } finally {
       setLoading(false);
     }
@@ -495,11 +520,11 @@ export const HomeScreen: React.FC = () => {
           }
         }
       }
-      alert(`mp3 교체 완료: ${replaced}개 교체${skipped ? `, ${skipped}개 스킵(이미 실파일)` : ''}${unmatched ? `, ${unmatched}개 미매칭` : ''}${failed ? `, ${failed}개 실패` : ''}${authAborted ? '\n토큰 만료 중단 — 재로그인 후 같은 폴더로 재실행하면 이어서 진행됩니다.' : ''}${firstError ? `\n첫 오류: ${firstError}` : ''}`);
+      setNotice(`mp3 교체 완료: ${replaced}개 교체${skipped ? `, ${skipped}개 스킵(이미 실파일)` : ''}${unmatched ? `, ${unmatched}개 미매칭` : ''}${failed ? `, ${failed}개 실패` : ''}${authAborted ? '\n토큰 만료 중단 — 재로그인 후 같은 폴더로 재실행하면 이어서 진행됩니다.' : ''}${firstError ? `\n첫 오류: ${firstError}` : ''}`);
       setMp3Backfill([]);
       setUploadDialogOpen(false);
     } catch (error) {
-      alert('mp3 백필 실패: ' + (error instanceof Error ? error.message : 'Unknown error'));
+      setNotice('mp3 백필 실패: ' + (error instanceof Error ? error.message : 'Unknown error'));
     } finally {
       setLoading(false);
       setBatchProgress('');
@@ -559,7 +584,7 @@ export const HomeScreen: React.FC = () => {
       }
 
       const skipped = batchFolders.filter(f => f.skip).length - tagged;
-      alert(`완료: ${uploaded}개 업로드${tagged ? `, ${tagged}개 태그 갱신` : ''}${skipped > 0 ? `, ${skipped}개 스킵 (이미 존재)` : ''}${failed ? `, ${failed}개 실패` : ''}${authAborted ? `\n토큰 만료로 ${authAborted}개 중단 — 재로그인 후 배치 재실행하면 이어서 갱신됩니다.` : ''}${firstError ? `\n첫 오류: ${firstError}` : ''}`);
+      setNotice(`완료: ${uploaded}개 업로드${tagged ? `, ${tagged}개 태그 갱신` : ''}${skipped > 0 ? `, ${skipped}개 스킵 (이미 존재)` : ''}${failed ? `, ${failed}개 실패` : ''}${authAborted ? `\n토큰 만료로 ${authAborted}개 중단 — 재로그인 후 배치 재실행하면 이어서 갱신됩니다.` : ''}${firstError ? `\n첫 오류: ${firstError}` : ''}`);
 
       setBatchFolders([]);
       setBatchMode(false);
@@ -567,7 +592,7 @@ export const HomeScreen: React.FC = () => {
       setUploadDialogOpen(false);
     } catch (error) {
       console.error('Batch upload failed:', error);
-      alert('배치 업로드 실패: ' + (error instanceof Error ? error.message : 'Unknown error'));
+      setNotice('배치 업로드 실패: ' + (error instanceof Error ? error.message : 'Unknown error'));
     } finally {
       setLoading(false);
       setBatchProgress('');
@@ -594,25 +619,8 @@ export const HomeScreen: React.FC = () => {
     setDeleteAnchorId(id);
   };
 
-  const handleLearnAudioArticle = async (id: string) => {
-    const aa = audioArticles.find(a => a.id === id);
-    // Update lastAccessed — index-only for summary, full save for loaded
-    if (aa) {
-      if (aa.kind === 'loaded') {
-        saveAudioArticle({ ...aa, lastAccessed: new Date() } as AudioArticle).catch(() => {});
-      } else if (accessToken) {
-        // SummaryArticle — update index.json only, never write empty sentences to Drive
-        const drive = new GoogleDriveService(accessToken);
-        const summaries = await drive.loadIndex();
-        if (summaries) {
-          const idx = summaries.findIndex(s => s.id === id);
-          if (idx >= 0) {
-            summaries[idx] = { ...summaries[idx], lastAccessed: new Date().toISOString() };
-            drive.saveIndex(summaries).catch(() => {});
-          }
-        }
-      }
-    }
+  const handleLearnAudioArticle = (id: string) => {
+    void patchArticleSummary(id, { lastAccessed: new Date().toISOString() });
     navigate(`/learn-audio/${id}`);
   };
 
@@ -814,17 +822,106 @@ export const HomeScreen: React.FC = () => {
     logout();
   };
 
-  const handleDeleteArticle = async (id: string) => {
-    if (window.confirm('정말 이 Article을 삭제하시겠습니까?')) {
-      await deleteArticle(id);
-    }
+  /** 대본 삭제 — 확인을 받고, 지운 뒤에도 잠시 되돌릴 수 있다 */
+  const deleteScripts = async (ids: string[]) => {
+    const targets = articles.filter(a => ids.includes(a.id));
+    if (!targets.length) return;
+    const what = targets.length === 1 ? `‘${targets[0].title}’` : `대본 ${targets.length}개`;
+    if (!window.confirm(`${what} 삭제할까요?`)) return;
+    for (const a of targets) await deleteArticle(a.id);
+    setUndo({
+      message: `${what} 삭제했습니다`,
+      run: async () => {
+        for (const a of targets) await localDB.saveArticle(a); // 새 수정 시각이 삭제 시각보다 늦어 동기화에서도 되살아남
+        await loadArticles();
+        void syncScripts();
+      },
+    });
   };
+
+  const handleScriptSaved = async (article: Article, startNow: boolean, lostSaved: number) => {
+    setScriptDialog(null);
+    await loadArticles();
+    void syncScripts();
+    if (startNow) navigate(`/learn/${article.id}`);
+    else setNotice(`‘${article.title}’ 저장했습니다.${lostSaved ? ` 저장한 문장 ${lostSaved}개는 대본에서 사라져 저장함에서도 빠졌습니다.` : ''}`);
+  };
+
+  const patchScript = async (id: string, change: (a: Article) => Partial<Article>) => {
+    await localDB.patchArticle(id, change);
+    await loadArticles();
+    void syncScripts();
+  };
+  const savedIndicesOf = (a: Article): number[] =>
+    a.savedIndices ?? savedSentences.filter(r => r.articleId === a.id).map(r => r.sentenceIndex);
+  const scriptsWithSaved = articles.filter(a => savedIndicesOf(a).length > 0);
+
+  /** 저장함의 문장 묶음 — 영상과 대본을 같은 모양으로 보여 준다 */
+  interface SavedGroup { id: string; title: string; kind: 'audio' | 'script'; indices: number[]; textOf: (i: number) => { text: string; memo?: string } | null; interval: number; next: Date | null; reviewType: ReviewType }
+  const savedGroups: SavedGroup[] = [
+    ...audioArticles.filter(a => a.savedSentenceIndices?.length).map((a): SavedGroup => ({
+      id: a.id, title: a.title, kind: 'audio', reviewType: 'saved-sentences',
+      indices: [...a.savedSentenceIndices!].sort((x, y) => x - y),
+      textOf: i => (a.kind === 'loaded' ? a.sentences.find(s => s.index === i) : savedSentences.find(r => r.articleId === a.id && r.sentenceIndex === i)) || null,
+      interval: a.savedSentenceReview?.reviewInterval || 0,
+      next: a.savedSentenceReview?.nextReviewDate ? new Date(a.savedSentenceReview.nextReviewDate) : null,
+    })),
+    ...scriptsWithSaved.map((a): SavedGroup => ({
+      id: a.id, title: a.title, kind: 'script', reviewType: 'script-saved',
+      indices: savedIndicesOf(a), textOf: i => a.sentences[i - 1] || null,
+      interval: a.savedReview?.reviewInterval || 0,
+      next: a.savedReview?.nextReviewDate ? new Date(a.savedReview.nextReviewDate) : null,
+    })),
+  ];
+  // 다른 기기에서 저장한 문장은 글이 이 기기에 없으므로 저장함을 열 때 받아 온다
+  const missingText = currentTab !== 2 ? '' : savedGroups.filter(g => g.kind === 'audio' && g.indices.some(i => !g.textOf(i))).map(g => g.id).join(',');
+  useEffect(() => {
+    if (!missingText || loadingSaved) return;
+    (async () => { for (const id of missingText.split(',')) await useAppStore.getState().loadFullArticle(id); })().catch(e => console.warn('[saved] load text failed', e));
+  }, [missingText, loadingSaved]);
+
+  /** 저장한 문장 빼기 (key = `묶음 id-문장 번호`) */
+  const setSavedIndices = async (g: SavedGroup, indices: number[]) => {
+    if (g.kind === 'script') { await patchScript(g.id, () => ({ savedIndices: indices })); return; }
+    updateSavedSentenceIndices(g.id, indices);
+    for (const i of g.indices) if (!indices.includes(i)) await localDB.deleteSavedSentence(`${g.id}-${i}`);
+  };
+  const unsaveSentences = async (keys: Set<string>) => {
+    const touched = savedGroups.map(g => ({ g, left: g.indices.filter(i => !keys.has(`${g.id}-${i}`)) })).filter(t => t.left.length < t.g.indices.length);
+    for (const { g, left } of touched) await setSavedIndices(g, left);
+    setUndo({
+      message: `저장한 문장 ${keys.size}개를 뺐습니다`,
+      run: async () => { for (const { g } of touched) await setSavedIndices(g, g.indices); },
+    });
+  };
+
+  const setReview = async (type: ReviewType, id: string, interval: number, done = false) => {
+    let next: Date | null = null;
+    if (interval > 0) { next = new Date(); next.setDate(next.getDate() + interval); }
+    if (type === 'script-saved') await patchScript(id, () => ({ savedReview: { reviewInterval: interval, nextReviewDate: next ? next.toISOString() : null } }));
+    else if (done) await markReviewDone(type, id);
+    else await cycleReviewInterval(type, id, false, interval);
+    setNotice(next ? `${done ? '복습을 마쳤습니다. ' : ''}다음 복습은 ${next.getMonth() + 1}월 ${next.getDate()}일(${interval}일 뒤)입니다.` : '복습 알림을 껐습니다.');
+  };
+  const finishReview = (type: ReviewType, id: string, interval: number | undefined) => setReview(type, id, interval || 1, true);
+
+  /** 복습 날짜 문구 */
+  const reviewText = (date: Date | null | undefined): string | undefined => {
+    if (!date) return undefined;
+    if (isDue(date)) return '오늘 복습';
+    const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    return `${Math.round((day(new Date(date)) - day(new Date())) / 864e5)}일 뒤 복습`;
+  };
+  const metaText = (count: number, date: Date | null | undefined, at?: number) => [`${count}문장`, at && at > 1 ? `${at}번째까지 봄` : undefined, reviewText(date)].filter(Boolean).join(' · ');
 
   const handleLearnArticle = async (id: string) => {
     // Set initial review schedule on first learning
     const article = articles.find(a => a.id === id);
     if (article && !article.nextReviewDate && !article.reviewInterval) {
       await cycleReviewInterval('article', id);
+      await updateLastAccessed(id);
+      navigate(`/learn/${id}`, { state: { notice: '내일 다시 볼 수 있게 복습을 예약했습니다. 대본 목록의 ‘메뉴’에서 바꿀 수 있습니다.' } });
+      return;
     }
     await updateLastAccessed(id);
     navigate(`/learn/${id}`);
@@ -854,64 +951,17 @@ export const HomeScreen: React.FC = () => {
   };
 
   const handleBulkDelete = async () => {
-    if (selectedArticles.size === 0) return;
-    if (window.confirm(`선택한 ${selectedArticles.size}개의 Article을 삭제하시겠습니까?`)) {
-      for (const id of Array.from(selectedArticles)) {
-        await deleteArticle(id);
-      }
-      setSelectedArticles(new Set());
-      setManagementMode(false);
-    }
+    await deleteScripts(Array.from(selectedArticles));
+    setSelectedArticles(new Set());
+    setManagementMode(false);
   };
-
-  const handleToggleSavedSentence = (sentence: SavedSentence) => {
-    setPendingUnsaveSentences(prev => {
-      const next = new Set(prev);
-      if (next.has(sentence.id)) next.delete(sentence.id);
-      else next.add(sentence.id);
-      return next;
-    });
-  };
-
-  const applyPendingUnsaveSentences = async () => {
-    if (pendingUnsaveSentences.size === 0) return;
-    const toRemove = savedSentences.filter(s => pendingUnsaveSentences.has(s.id));
-    const byArticle = new Map<string, number[]>();
-    for (const s of toRemove) {
-      if (!byArticle.has(s.articleId)) byArticle.set(s.articleId, []);
-      byArticle.get(s.articleId)!.push(s.sentenceIndex);
-    }
-    for (const id of Array.from(pendingUnsaveSentences)) {
-      await localDB.deleteSavedSentence(id);
-    }
-    for (const [articleId, removedIndices] of Array.from(byArticle.entries())) {
-      const aa = audioArticles.find(a => a.id === articleId);
-      if (aa) {
-        const removeSet = new Set(removedIndices);
-        const newIndices = (aa.savedSentenceIndices || []).filter(i => !removeSet.has(i));
-        updateSavedSentenceIndices(articleId, newIndices);
-      }
-    }
-    setPendingUnsaveSentences(new Set());
-    await loadSavedSentences();
-  };
-
-
 
   // ── Playlist handlers (Drive sys/playlists.json SSOT — setPlaylists가 저장까지) ──
-  const playlistTitleOf = useCallback(
-    (aid: string) => audioArticles.find(a => a.id === aid)?.title || '(삭제된 영상)',
-    [audioArticles]
-  );
-  const playlistOrderedIds = useCallback((pl: Playlist) => {
-    const existing = pl.articleIds.filter(aid => audioArticles.some(a => a.id === aid));
-    return pl.sortMode === 'alpha'
-      ? [...existing].sort((x, y) => playlistTitleOf(x).localeCompare(playlistTitleOf(y)))
-      : existing;
-  }, [audioArticles, playlistTitleOf]);
+  const allItems = React.useMemo(() => playItems(audioArticles, articles), [audioArticles, articles]);
 
   const handleCreatePlaylist = () => {
-    const name = window.prompt('플레이리스트 이름');
+    if (!isAuthenticated) { setNotice('재생목록은 Google 로그인 뒤에 만들 수 있습니다.'); return; }
+    const name = window.prompt('재생목록 이름');
     if (!name?.trim()) return;
     const pl: Playlist = { id: `pl-${Date.now()}`, name: name.trim(), articleIds: [], sortMode: 'manual' };
     setPlaylists([...playlists, pl]);
@@ -927,12 +977,8 @@ export const HomeScreen: React.FC = () => {
     togglePlaylistDelete(plId);
   };
 
-  const movePlaylistItem = (pl: Playlist, index: number, dir: -1 | 1) => {
-    const ids = [...pl.articleIds];
-    const j = index + dir;
-    if (j < 0 || j >= ids.length) return;
-    [ids[index], ids[j]] = [ids[j], ids[index]];
-    updatePlaylist(pl.id, { articleIds: ids });
+  const movePlaylistItem = (pl: Playlist, id: string, otherId: string) => {
+    updatePlaylist(pl.id, { articleIds: pl.articleIds.map(x => (x === id ? otherId : x === otherId ? id : x)) });
   };
 
   const handleTabChange = (_event: React.SyntheticEvent, newValue: number) => {
@@ -958,192 +1004,114 @@ export const HomeScreen: React.FC = () => {
     setSelectedSentences(newSelected);
   };
 
-  const selectAllSentences = () => {
-    if (selectedSentences.size === savedSentences.length) {
-      setSelectedSentences(new Set());
-    } else {
-      setSelectedSentences(new Set(savedSentences.map(s => s.id)));
-    }
+  const allSavedKeys = savedGroups.flatMap(g => g.indices.map(i => `${g.id}-${i}`));
+  const selectAllSentences = () => setSelectedSentences(new Set(selectedSentences.size === allSavedKeys.length ? [] : allSavedKeys));
+  const handleBulkDeleteSentences = async () => {
+    if (!selectedSentences.size) return;
+    await unsaveSentences(selectedSentences);
+    setSelectedSentences(new Set());
+    setSavedManagementMode(false);
   };
 
-  const handleBulkDeleteSentences = async () => {
-    if (selectedSentences.size === 0) return;
-    // SSOT 반영은 dirty→저장 버튼 경유 — 확인 다이얼로그 불필요
-    {
-      // Group selected sentences by articleId for Drive sync
-      const toRemove = savedSentences.filter(s => selectedSentences.has(s.id));
-      const byArticle = new Map<string, number[]>();
-      for (const s of toRemove) {
-        if (!byArticle.has(s.articleId)) byArticle.set(s.articleId, []);
-        byArticle.get(s.articleId)!.push(s.sentenceIndex);
-      }
-      for (const id of Array.from(selectedSentences)) {
-        await localDB.deleteSavedSentence(id);
-      }
-      // Update Drive SSOT per article
-      for (const [articleId, removedIndices] of Array.from(byArticle.entries())) {
-        const aa = audioArticles.find(a => a.id === articleId);
-        if (aa) {
-          const removeSet = new Set(removedIndices);
-          const newIndices = (aa.savedSentenceIndices || []).filter(i => !removeSet.has(i));
-          updateSavedSentenceIndices(articleId, newIndices);
-        }
-      }
-      setSelectedSentences(new Set());
-      setSavedManagementMode(false);
-      await loadSavedSentences();
-    }
-  };
+  const pendingDeleteCount = pendingDeleteIds.size + pendingDeletePlaylistIds.size;
+  const menuAudio = rowMenu?.kind === 'audio' ? audioArticles.find(a => a.id === rowMenu.id) : undefined;
+  const menuScript = rowMenu?.kind === 'article' ? articles.find(a => a.id === rowMenu.id) : undefined;
+  const menuSubDeck = rowMenu?.kind === 'subdeck' ? subDecks.find(d => d.id === rowMenu.id) : undefined;
+  const intervalText = (n: number | undefined) => (n ? `${n}일 간격` : '없음');
+  const openLinkAsScript = () => { setUploadDialogOpen(false); setCurrentTab(1); setScriptDialog({ article: null, source: videoLink.trim() }); setVideoLink(''); };
 
   return (
-    <Container maxWidth="lg" sx={{ py: { xs: 2, sm: 4 }, px: { xs: 1, sm: 2 } }}>
-      <Box sx={{ mb: { xs: 2, sm: 4 }, display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, justifyContent: 'space-between', alignItems: { xs: 'stretch', sm: 'center' }, gap: { xs: 2, sm: 0 } }}>
-        <Typography variant="h4" component="h1" sx={{ fontSize: { xs: '1.5rem', sm: '2.125rem' } }}>
+    <Container maxWidth="md" sx={{ py: { xs: 1.5, sm: 3 }, px: { xs: 1.5, sm: 2 } }}>
+      <Box sx={{ mb: 1.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1 }}>
+        <Typography component="h1" noWrap tabIndex={-1} ref={titleRef} sx={{ outline: 'none', fontWeight: 700, fontSize: { xs: '1.15rem', sm: '1.5rem' } }}>
           Infinite Lang Trainer
         </Typography>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 0.5, sm: 1 }, flexWrap: 'wrap', justifyContent: { xs: 'flex-start', sm: 'flex-end' } }}>
-          {isAuthenticated ? (
-            <>
-              <Chip label="로그인됨" color="success" size="small" />
-              <IconButton
-                color="primary"
-                onClick={handleLogout}
-                title="로그아웃"
-                size="small"
-              >
-                <LogoutIcon />
-              </IconButton>
-            </>
-          ) : (
-            <Button
-              variant="outlined"
-              size="small"
-              onClick={() => login()}
-            >
-              Google 로그인
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexShrink: 0 }}>
+          {saveFailed && <Button variant="contained" color="warning" startIcon={<SaveIcon />} onClick={() => void saveDirtyArticles({ auto: true })}>다시 저장</Button>}
+          {pendingDeleteCount > 0 && (
+            <Button variant="contained" color="error" startIcon={<DeleteIcon />} disabled={isLoading} onClick={() => void saveDirtyArticles()}>
+              {pendingDeleteCount}개 삭제 확정
             </Button>
           )}
-          {isAuthenticated && (
-            <IconButton
-              color="primary"
-              onClick={async () => { await loadAudioArticles(); await loadSubDecks(); }}
-              title="Drive에서 새로고침"
-              size="small"
-            >
-              <RefreshIcon />
+          {!isAuthenticated && <Button variant="outlined" size="small" onClick={() => login()}>Google 로그인</Button>}
+          <Tooltip title="계정·설정">
+            <IconButton onClick={e => setAccountAnchor(e.currentTarget)} aria-label="계정·설정">
+              {isAuthenticated ? <AccountIcon color="primary" /> : <SettingsIcon />}
             </IconButton>
-          )}
-          <IconButton
-            color="primary"
-            onClick={handleOpenSettings}
-            title="설정"
-          >
-            <SettingsIcon />
-          </IconButton>
-          {currentTab === 0 ? (
-            <Box sx={{ display: 'flex', gap: 1 }}>
-              <Button
-                variant="contained"
-                startIcon={<UploadIcon />}
-                onClick={() => setUploadDialogOpen(true)}
-                size="small"
-              >
-                MP3 업로드
-              </Button>
-              {(dirtyAudioIds.size > 0 || pendingDeleteIds.size > 0 || playlistsDirty || pendingDeletePlaylistIds.size > 0) && (
-                <Button
-                  variant="contained"
-                  color="warning"
-                  startIcon={<SaveIcon />}
-                  onClick={saveDirtyArticles}
-                  size="small"
-                  disabled={isLoading}
-                >
-                  저장 ({dirtyAudioIds.size + pendingDeleteIds.size + pendingDeletePlaylistIds.size + (playlistsDirty ? 1 : 0)})
-                </Button>
-              )}
-            </Box>
-          ) : currentTab === 1 ? (
-            <>
-              <Button
-                variant={managementMode ? 'outlined' : 'contained'}
-                startIcon={<EditIcon />}
-                onClick={toggleManagementMode}
-                size="small"
-              >
-                {managementMode ? '완료' : '관리'}
-              </Button>
-              <Button
-                variant="contained"
-                startIcon={<RefreshIcon />}
-                onClick={() => setFetchModeDialogOpen(true)}
-                disabled={isLoading}
-              >
-                불러오기
-              </Button>
-            </>
-          ) : (
-            <Box sx={{ display: 'flex', gap: 1 }}>
-              <Button
-                variant={savedManagementMode ? 'outlined' : 'contained'}
-                startIcon={<EditIcon />}
-                onClick={toggleSavedManagementMode}
-                size="small"
-              >
-                {savedManagementMode ? '완료' : '관리'}
-              </Button>
-              {(dirtyAudioIds.size > 0 || pendingDeleteIds.size > 0 || pendingUnsaveSentences.size > 0 || playlistsDirty || pendingDeletePlaylistIds.size > 0) && (
-                <Button
-                  variant="contained"
-                  color="warning"
-                  startIcon={<SaveIcon />}
-                  onClick={async () => {
-                    await applyPendingUnsaveSentences();
-                    await saveDirtyArticles();
-                  }}
-                  size="small"
-                  disabled={isLoading}
-                >
-                  저장 ({dirtyAudioIds.size + pendingDeleteIds.size + pendingUnsaveSentences.size + pendingDeletePlaylistIds.size + (playlistsDirty ? 1 : 0)})
-                </Button>
-              )}
-            </Box>
-          )}
+          </Tooltip>
         </Box>
       </Box>
+      <Menu open={!!accountAnchor} anchorEl={accountAnchor} onClose={() => setAccountAnchor(null)}>
+        {isAuthenticated && (
+          <MenuItem onClick={async () => { setAccountAnchor(null); await loadAudioArticles(); await loadSubDecks(); await syncScripts(); setNotice('최신 상태로 불러왔습니다.'); }}>
+            <ListItemIcon><RefreshIcon fontSize="small" /></ListItemIcon>Google Drive에서 새로 불러오기
+          </MenuItem>
+        )}
+        <MenuItem onClick={() => { setAccountAnchor(null); handleOpenSettings(); }}>
+          <ListItemIcon><SettingsIcon fontSize="small" /></ListItemIcon>설정
+        </MenuItem>
+        {isAuthenticated && (
+          <MenuItem onClick={() => { setAccountAnchor(null); handleLogout(); }}>
+            <ListItemIcon><LogoutIcon fontSize="small" /></ListItemIcon>로그아웃
+          </MenuItem>
+        )}
+      </Menu>
 
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2 }}>
         <Tabs value={currentTab} onChange={handleTabChange} sx={{ flex: 1 }}>
-          <Tab label="Audio" />
-          <Tab label="Text" />
-          <Tab label="Saved" />
+          <Tab label="영상" />
+          <Tab label="대본" />
+          <Tab label="저장함" />
         </Tabs>
         {(currentTab === 0 || currentTab === 1) && (
           <Button
             size="small"
             variant="outlined"
             onClick={() => setSortBy(prev => prev === 'review' ? 'name' : 'review')}
-            sx={{ fontSize: '0.7rem', minWidth: 0, px: 1, flexShrink: 0 }}
+            sx={{ flexShrink: 0 }}
+            aria-label={`정렬: ${sortBy === 'review' ? '복습순' : '이름순'}. 누르면 바뀝니다`}
           >
             {sortBy === 'review' ? '복습순' : '이름순'}
           </Button>
         )}
       </Box>
 
+      {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError(null)}>{error}</Alert>}
+
+      {currentTab === 1 && (
+        <Box sx={{ display: 'flex', gap: 1, mb: 2, alignItems: 'center' }}>
+          <Button variant="contained" startIcon={<AddIcon />} onClick={() => setScriptDialog({ article: null })}>대본 추가</Button>
+          <Box sx={{ flex: 1 }} />
+          {articles.length > 0 && (
+            <Button size="small" onClick={toggleManagementMode}>{managementMode ? '선택 끝내기' : '여러 개 선택'}</Button>
+          )}
+        </Box>
+      )}
+      {currentTab === 0 && isAuthenticated && audioArticles.length > 0 && (
+        <Box sx={{ mb: 2 }}>
+          <Button variant="contained" startIcon={<AddIcon />} onClick={() => setUploadDialogOpen(true)}>영상 추가</Button>
+        </Box>
+      )}
+      {currentTab === 2 && savedGroups.length > 0 && (
+        <Box sx={{ mb: 1, textAlign: 'right' }}>
+          <Button size="small" onClick={toggleSavedManagementMode}>{savedManagementMode ? '선택 끝내기' : '저장 문장 여러 개 선택'}</Button>
+        </Box>
+      )}
+
       {currentTab === 1 && (
         <>
           {/* Filters */}
-          {articles.length > 0 && (
+          {(difficulties.length > 0 || lengths.length > 0) && (
             <Box sx={{ mb: 2, display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, gap: { xs: 1, sm: 2 }, alignItems: 'stretch' }}>
               <TextField
                 select
-                label="Difficulty"
+                label="난이도"
                 value={difficultyFilter}
                 onChange={(e) => setDifficultyFilter(e.target.value)}
                 size="small"
                 sx={{ minWidth: { xs: '100%', sm: 150 } }}
               >
-                <MenuItem value="all">All</MenuItem>
+                <MenuItem value="all">전체</MenuItem>
                 {difficulties.map((diff) => (
                   <MenuItem key={diff} value={diff}>
                     {diff}
@@ -1152,13 +1120,13 @@ export const HomeScreen: React.FC = () => {
               </TextField>
               <TextField
                 select
-                label="Length"
+                label="길이"
                 value={lengthFilter}
                 onChange={(e) => setLengthFilter(e.target.value)}
                 size="small"
                 sx={{ minWidth: { xs: '100%', sm: 150 } }}
               >
-                <MenuItem value="all">All</MenuItem>
+                <MenuItem value="all">전체</MenuItem>
                 {lengths.map((len) => (
                   <MenuItem key={len} value={len}>
                     {len}
@@ -1199,36 +1167,23 @@ export const HomeScreen: React.FC = () => {
 
       {currentTab === 1 && (
         <>
-          {error && (
-            <Alert severity="error" sx={{ mb: 2 }}>
-              {error}
-            </Alert>
-          )}
-
-          {isLoading ? (
+          {isLoading && articles.length === 0 ? (
             <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}>
               <CircularProgress />
             </Box>
           ) : articles.length === 0 ? (
             <Box sx={{ textAlign: 'center', py: 8 }}>
-              <Typography variant="h6" color="text.secondary" gutterBottom>
-                저장된 Article이 없습니다
+              <NotesIcon color="primary" sx={{ fontSize: 44 }} />
+              <Typography variant="h6" gutterBottom>영어 글만 있으면 바로 연습할 수 있어요</Typography>
+              <Typography color="text.secondary" sx={{ mb: 2 }}>
+                붙여넣으면 문장으로 나눠 읽어 줍니다. 로그인도 음성 파일도 필요 없습니다.
               </Typography>
-              <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                Google Sheets에서 Article을 불러오세요
-              </Typography>
-              <Button
-                variant="outlined"
-                startIcon={<SettingsIcon />}
-                onClick={handleOpenSettings}
-              >
-                설정하기
-              </Button>
+              <Button variant="contained" size="large" startIcon={<AddIcon />} onClick={() => setScriptDialog({ article: null })}>대본 붙여넣기</Button>
             </Box>
           ) : filteredArticles.length === 0 ? (
             <Box sx={{ textAlign: 'center', py: 8 }}>
               <Typography variant="h6" color="text.secondary" gutterBottom>
-                필터 조건에 맞는 Article이 없습니다
+                조건에 맞는 대본이 없습니다
               </Typography>
             </Box>
           ) : (
@@ -1252,29 +1207,22 @@ export const HomeScreen: React.FC = () => {
                   }}
                 >
                   {managementMode && (
-                    <IconButton size="small" sx={{ p: 0.3, mr: 0.5 }} onClick={() => toggleArticleSelection(article.id)}>
-                      {selectedArticles.has(article.id) ? <CheckBox color="primary" sx={{ fontSize: 16 }} /> : <CheckBoxOutlineBlank sx={{ fontSize: 16 }} />}
+                    <IconButton onClick={() => toggleArticleSelection(article.id)} aria-label={`${article.title} 선택`} aria-pressed={selectedArticles.has(article.id)}>
+                      {selectedArticles.has(article.id) ? <CheckBox color="primary" /> : <CheckBoxOutlineBlank />}
                     </IconButton>
                   )}
-                  <ListItemButton onClick={() => handleLearnArticle(article.id)} sx={{ py: 0.5, px: 1 }}>
+                  <ListItemButton onClick={() => (managementMode ? toggleArticleSelection(article.id) : handleLearnArticle(article.id))} sx={{ py: 1, px: 1.5, minWidth: 0 }}>
                     <ListItemText
-                      primary={`${article.title} (${article.sentences.length})`}
-                      primaryTypographyProps={{ noWrap: true, variant: 'body2' }}
-                      secondary={article.nextReviewDate ? (isDue(article.nextReviewDate) ? '복습 필요' : new Date(article.nextReviewDate).toLocaleDateString()) : undefined}
+                      primary={article.title}
+                      primaryTypographyProps={{ sx: TWO_LINES }}
+                      secondary={metaText(article.sentences.length, article.nextReviewDate, article.lastIndex)}
                       secondaryTypographyProps={{ variant: 'caption', color: isDue(article.nextReviewDate) ? 'error' : 'text.secondary' }}
                     />
                   </ListItemButton>
                   {!managementMode && (
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0, flexShrink: 0, pr: 0.5 }}>
-                      <IconButton size="small" sx={{ p: 0.3 }} onClick={() => cycleReviewInterval('article', article.id)} title={`${article.reviewInterval || 0}일`}>
-                        <Typography variant="caption" sx={{ fontSize: '0.65rem', minWidth: 16, textAlign: 'center' }}>{article.reviewInterval || 0}d</Typography>
-                      </IconButton>
-                      <IconButton size="small" sx={{ p: 0.3 }} color="success" onClick={() => markReviewDone('article', article.id)} title="복습 완료">
-                        <DoneAllIcon sx={{ fontSize: 16 }} />
-                      </IconButton>
-                      <IconButton size="small" sx={{ p: 0.3 }} color="error" onClick={() => handleDeleteArticle(article.id)} title="삭제">
-                        <DeleteIcon sx={{ fontSize: 16 }} />
-                      </IconButton>
+                    <Box sx={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
+                      {isDue(article.nextReviewDate) && <Button size="small" color="success" startIcon={<DoneAllIcon />} onClick={() => void finishReview('article', article.id, article.reviewInterval)}>복습 완료</Button>}
+                      <HeaderButton label="메뉴" hint={`${article.title} 메뉴`} onClick={e => setRowMenu({ kind: 'article', id: article.id, anchor: e.currentTarget })}><MoreIcon /></HeaderButton>
                     </Box>
                   )}
                 </ListItem>
@@ -1288,12 +1236,26 @@ export const HomeScreen: React.FC = () => {
         <>
           {audioArticles.length === 0 ? (
             <Box sx={{ textAlign: 'center', py: 8 }}>
-              <Typography variant="h6" color="text.secondary" gutterBottom>
-                Audio Article이 없습니다
-              </Typography>
-              <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                {isAuthenticated ? 'Drive에 데이터가 없거나 로딩 중입니다' : '로그인 후 Drive에서 불러옵니다'}
-              </Typography>
+              {isLoading || (isAuthenticated && !audioLoadedOnce) ? (
+                <><CircularProgress sx={{ mb: 2 }} /><Typography color="text.secondary">Google Drive에서 불러오는 중입니다</Typography></>
+              ) : isAuthenticated ? (
+                <>
+                  <Typography variant="h6" gutterBottom>아직 영상이 없습니다</Typography>
+                  <Typography color="text.secondary" sx={{ mb: 2 }}>유튜브 링크와 그 영상의 스크립트만 있으면 시작할 수 있습니다.</Typography>
+                  <Box sx={{ display: 'flex', gap: 1, justifyContent: 'center', flexWrap: 'wrap' }}>
+                    <Button variant="contained" startIcon={<AddIcon />} onClick={() => setUploadDialogOpen(true)}>영상 추가</Button>
+                    <Button variant="outlined" onClick={() => { setCurrentTab(1); setScriptDialog({ article: null }); }}>대본으로 시작</Button>
+                  </Box>
+                </>
+              ) : (
+                <>
+                  <Typography variant="h5" gutterBottom>한 문장씩 듣고 따라 말하는 영어 연습</Typography>
+                  <Typography color="text.secondary" sx={{ mb: 3 }}>영어 글을 붙여넣으면 바로 시작합니다. 로그인하지 않아도 됩니다.</Typography>
+                  <Button variant="contained" size="large" startIcon={<NotesIcon />} onClick={() => { setCurrentTab(1); setScriptDialog({ article: null }); }}>영어 글로 시작하기</Button>
+                  <Typography color="text.secondary" sx={{ mt: 4, mb: 1 }}>영상 학습이나 여러 기기에서 이어서 하려면 로그인하세요.</Typography>
+                  <Button variant="outlined" onClick={() => login()}>Google 로그인</Button>
+                </>
+              )}
             </Box>
           ) : (
             <List dense disablePadding>
@@ -1304,11 +1266,10 @@ export const HomeScreen: React.FC = () => {
                     sx={{
                       borderLeft: isDue(aa.nextReviewDate) && !pendingDeleteIds.has(aa.id) ? '3px solid' : '3px solid transparent',
                       borderColor: isDue(aa.nextReviewDate) && !pendingDeleteIds.has(aa.id) ? 'error.main' : 'transparent',
-                      opacity: pendingDeleteIds.has(aa.id) ? 0.4 : 1,
                       mb: 0.5,
                     }}
                   >
-                    <ListItemButton onClick={() => handleLearnAudioArticle(aa.id)} sx={{ py: 0.5, px: 1 }}>
+                    <ListItemButton onClick={() => handleLearnAudioArticle(aa.id)} disabled={pendingDeleteIds.has(aa.id)} sx={{ py: 1, px: 1.5, minWidth: 0 }}>
                       {editingTitleId === aa.id ? (
                         <TextField
                           fullWidth
@@ -1325,57 +1286,29 @@ export const HomeScreen: React.FC = () => {
                         />
                       ) : (
                         <ListItemText
-                          primary={`${aa.title} (${aa.kind === 'loaded' ? aa.sentences.length : aa.sentenceCount})`}
-                          primaryTypographyProps={{ noWrap: true, variant: 'body2' }}
-                          secondary={aa.nextReviewDate ? (isDue(aa.nextReviewDate) ? '복습 필요' : new Date(aa.nextReviewDate).toLocaleDateString()) : undefined}
+                          primary={<>{aa.starred && <StarIcon color="warning" titleAccess="맨 위 고정" sx={{ fontSize: 16, mr: 0.5, verticalAlign: '-2px' }} />}{aa.title}</>}
+                          primaryTypographyProps={{ sx: TWO_LINES }}
+                          secondary={pendingDeleteIds.has(aa.id) ? '삭제 예정 · 위의 ‘삭제 확정’을 누르면 지워집니다' : metaText(aa.kind === 'loaded' ? aa.sentences.length : aa.sentenceCount, aa.nextReviewDate, aa.lastIndex)}
                           secondaryTypographyProps={{ variant: 'caption', color: isDue(aa.nextReviewDate) ? 'error' : 'text.secondary' }}
                         />
                       )}
                     </ListItemButton>
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0, flexShrink: 0, pr: 0.5 }}>
-                      <IconButton
-                        size="small" sx={{ p: 0.3 }}
-                        color={savedDeckIds.has(aa.id) ? 'primary' : 'default'}
-                        onClick={() => handleToggleSaveDeck(aa.id, aa.title, (aa.kind === 'loaded' ? aa.sentences.length : aa.sentenceCount))}
-                        title={savedDeckIds.has(aa.id) ? '저장 해제' : '덱 저장'}
-                      >
-                        {savedDeckIds.has(aa.id) ? <Bookmark sx={{ fontSize: 16 }} /> : <BookmarkBorder sx={{ fontSize: 16 }} />}
-                      </IconButton>
-                      <IconButton size="small" sx={{ p: 0.3 }} onClick={(e) => { e.stopPropagation(); cycleReviewInterval('audio', aa.id); }} title={`${aa.reviewInterval || 0}일`}>
-                        <Typography variant="caption" sx={{ fontSize: '0.65rem', minWidth: 16, textAlign: 'center' }}>{aa.reviewInterval || 0}d</Typography>
-                      </IconButton>
-                      <IconButton size="small" sx={{ p: 0.3 }} color="success" onClick={() => markReviewDone('audio', aa.id)} title="복습 완료">
-                        <DoneAllIcon sx={{ fontSize: 16 }} />
-                      </IconButton>
-                      <IconButton size="small" sx={{ p: 0.3 }} color="secondary" onClick={() => navigate(`/edit-timestamps/${aa.id}`)} title="편집">
-                        <EditIcon sx={{ fontSize: 16 }} />
-                      </IconButton>
-                      <IconButton
-                        size="small" sx={{ p: 0.3 }}
-                        color={aa.starred ? 'warning' : 'default'}
-                        onClick={() => toggleStarArticle(aa.id)}
-                        title={aa.starred ? '고정 해제' : '최상단 고정'}
-                      >
-                        {aa.starred ? <StarIcon sx={{ fontSize: 16 }} /> : <StarBorderIcon sx={{ fontSize: 16 }} />}
-                      </IconButton>
-                      <IconButton
-                        size="small" sx={{ p: 0.3 }}
-                        onClick={(e) => { e.stopPropagation(); setEditingTitleId(aa.id); setEditingTitleValue(aa.title); }}
-                        title="이름 변경"
-                      >
-                        <RenameIcon sx={{ fontSize: 16 }} />
-                      </IconButton>
-                      <IconButton
-                        size="small" sx={{ p: 0.3 }}
-                        color={aa.source ? 'info' : 'default'}
-                        onClick={() => { setEditSourceId(aa.id); setEditSourceValue(aa.source || ''); }}
-                        title={aa.source ? `출처: ${aa.source}` : '출처 URL 추가'}
-                      >
-                        <LinkIcon sx={{ fontSize: 16 }} />
-                      </IconButton>
-                      <IconButton size="small" sx={{ p: 0.3 }} color="error" onClick={(e) => handleDeleteAudioArticle(aa.id, e)} title="삭제 (Shift+클릭 = 범위 삭제)">
-                        <DeleteIcon sx={{ fontSize: 16 }} />
-                      </IconButton>
+                    <Box sx={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
+                      {pendingDeleteIds.has(aa.id) ? (
+                        <Button size="small" startIcon={<UndoIcon />} onClick={e => handleDeleteAudioArticle(aa.id, e)}>삭제 취소</Button>
+                      ) : (
+                        <>
+                          {isDue(aa.nextReviewDate) && <Button size="small" color="success" startIcon={<DoneAllIcon />} onClick={() => void finishReview('audio', aa.id, aa.reviewInterval)}>복습 완료</Button>}
+                          {/* 넓은 화면에서는 자주 쓰는 두 가지를 바로 노출 — Shift+클릭 범위 삭제 유지 */}
+                          <Box sx={{ display: { xs: 'none', md: 'flex' } }}>
+                            <HeaderButton label="담기" hint={savedDeckIds.has(aa.id) ? '저장함에서 빼기' : '저장함에 담기'} pressed={savedDeckIds.has(aa.id)} onClick={() => handleToggleSaveDeck(aa.id, aa.title, 0)}>
+                              {savedDeckIds.has(aa.id) ? <Bookmark /> : <BookmarkBorder />}
+                            </HeaderButton>
+                            <HeaderButton label="삭제" hint="삭제 (Shift+클릭: 범위 삭제)" onClick={e => handleDeleteAudioArticle(aa.id, e)}><DeleteIcon /></HeaderButton>
+                          </Box>
+                          <HeaderButton label="메뉴" hint={`${aa.title} 메뉴`} onClick={e => setRowMenu({ kind: 'audio', id: aa.id, anchor: e.currentTarget })}><MoreIcon /></HeaderButton>
+                        </>
+                      )}
                     </Box>
                   </ListItem>
                   {/* SubDecks */}
@@ -1392,29 +1325,15 @@ export const HomeScreen: React.FC = () => {
                     >
                       <ListItemButton onClick={() => navigate(`/learn-audio/${aa.id}?start=${sd.startIndex}&end=${sd.endIndex}`)} sx={{ py: 0.3, px: 1 }}>
                         <ListItemText
-                          primary={`${sd.title} (${sd.startIndex + 1}–${sd.endIndex})`}
-                          primaryTypographyProps={{ variant: 'caption' }}
-                          secondary={sd.nextReviewDate ? (isDue(sd.nextReviewDate) ? '복습 필요' : new Date(sd.nextReviewDate).toLocaleDateString()) : undefined}
-                          secondaryTypographyProps={{ variant: 'caption', sx: { fontSize: '0.6rem' }, color: isDue(sd.nextReviewDate) ? 'error' : 'text.secondary' }}
+                          primary={sd.title}
+                          primaryTypographyProps={{ variant: 'body2' }}
+                          secondary={[`${sd.startIndex + 1}–${sd.endIndex}번 문장`, reviewText(sd.nextReviewDate)].filter(Boolean).join(' · ')}
+                          secondaryTypographyProps={{ variant: 'caption', color: isDue(sd.nextReviewDate) ? 'error' : 'text.secondary' }}
                         />
                       </ListItemButton>
-                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0, flexShrink: 0, pr: 0.5 }}>
-                        <IconButton
-                          size="small" sx={{ p: 0.3 }}
-                          color={savedDeckIds.has(sd.id) ? 'primary' : 'default'}
-                          onClick={() => handleToggleSaveDeck(sd.id, sd.title, sd.endIndex - sd.startIndex, sd.parentId)}
-                        >
-                          {savedDeckIds.has(sd.id) ? <Bookmark sx={{ fontSize: 14 }} /> : <BookmarkBorder sx={{ fontSize: 14 }} />}
-                        </IconButton>
-                        <IconButton size="small" sx={{ p: 0.3 }} onClick={() => cycleReviewInterval('subdeck', sd.id)} title={`${sd.reviewInterval || 0}일`}>
-                          <Typography variant="caption" sx={{ fontSize: '0.6rem', minWidth: 14, textAlign: 'center' }}>{sd.reviewInterval || 0}d</Typography>
-                        </IconButton>
-                        <IconButton size="small" sx={{ p: 0.3 }} color="success" onClick={() => markReviewDone('subdeck', sd.id)} title="복습 완료">
-                          <DoneAllIcon sx={{ fontSize: 14 }} />
-                        </IconButton>
-                        <IconButton size="small" sx={{ p: 0.3 }} color="error" onClick={() => deleteSubDeck(sd.id)} title="삭제">
-                          <DeleteIcon sx={{ fontSize: 14 }} />
-                        </IconButton>
+                      <Box sx={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
+                        {isDue(sd.nextReviewDate) && <Button size="small" color="success" startIcon={<DoneAllIcon />} onClick={() => void finishReview('subdeck', sd.id, sd.reviewInterval)}>복습 완료</Button>}
+                        <HeaderButton label="메뉴" hint={`${sd.title} 메뉴`} onClick={e => setRowMenu({ kind: 'subdeck', id: sd.id, anchor: e.currentTarget })}><MoreIcon /></HeaderButton>
                       </Box>
                     </ListItem>
                   ))}
@@ -1427,7 +1346,7 @@ export const HomeScreen: React.FC = () => {
 
       {currentTab === 2 && (
         <>
-          {savedManagementMode && savedSentences.length > 0 && (
+          {savedManagementMode && savedGroups.length > 0 && (
             <Box sx={{ mb: 2, display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, gap: 1, alignItems: 'stretch' }}>
               <Button
                 variant="outlined"
@@ -1437,7 +1356,7 @@ export const HomeScreen: React.FC = () => {
                 fullWidth={true}
                 sx={{ width: { xs: '100%', sm: 'auto' } }}
               >
-                {selectedSentences.size === savedSentences.length ? '전체 해제' : '전체 선택'}
+                {selectedSentences.size === allSavedKeys.length ? '전체 해제' : '전체 선택'}
               </Button>
               <Button
                 variant="contained"
@@ -1449,7 +1368,7 @@ export const HomeScreen: React.FC = () => {
                 fullWidth={true}
                 sx={{ width: { xs: '100%', sm: 'auto' } }}
               >
-                선택 삭제 ({selectedSentences.size})
+                저장함에서 빼기 ({selectedSentences.size})
               </Button>
             </Box>
           )}
@@ -1463,29 +1382,29 @@ export const HomeScreen: React.FC = () => {
               {/* Playlists — 여러 영상 순차 학습 */}
               <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
                 <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-                  Playlists ({playlists.length})
+                  재생목록 {playlists.length}
                 </Typography>
                 <Button size="small" startIcon={<AddIcon />} onClick={handleCreatePlaylist}>
-                  새 플레이리스트
+                  새 재생목록
                 </Button>
               </Box>
               {playlists.length === 0 ? (
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-                  여러 영상을 순서대로 이어서 학습하려면 플레이리스트를 만들어보세요
+                  영상과 대본을 순서대로 이어서 학습하려면 재생목록을 만들어 보세요
                 </Typography>
               ) : (
                 <Box sx={{ mb: 3, display: 'flex', flexDirection: 'column', gap: 1 }}>
                   {playlists.map((pl) => {
-                    const orderedIds = playlistOrderedIds(pl);
+                    const items = orderedItems(pl, allItems);
                     const isSavedMode = pl.mode === 'saved';
                     return (
-                      <Card key={pl.id} variant="outlined" sx={{ opacity: pendingDeletePlaylistIds.has(pl.id) ? 0.4 : 1 }}>
+                      <Card key={pl.id} variant="outlined" sx={{ borderColor: pendingDeletePlaylistIds.has(pl.id) ? 'error.main' : undefined }}>
                         <CardContent sx={{ py: 1, '&:last-child': { pb: 1 } }}>
                           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                             <Box sx={{ minWidth: 0 }}>
                               <Typography variant="body2" sx={{ fontWeight: 500 }} noWrap>{pl.name}</Typography>
                               <Typography variant="caption" color="text.secondary">
-                                {orderedIds.length}영상 · {isSavedMode ? '저장 문장' : '전체'} · {pl.sortMode === 'alpha' ? '알파벳순' : '수동 순서'}
+                                {items.length}개 · {isSavedMode ? '저장한 문장만' : '전체 문장'} · {pl.sortMode === 'alpha' ? '이름순' : '직접 정한 순서'}{pendingDeletePlaylistIds.has(pl.id) && ' · 삭제 예정'}
                               </Typography>
                             </Box>
                             <Box sx={{ display: 'flex', gap: 0.5, alignItems: 'center', flexShrink: 0 }}>
@@ -1494,27 +1413,11 @@ export const HomeScreen: React.FC = () => {
                                 color="primary"
                                 onClick={() => setEditingPlaylistId(pl.id)}
                               >
-                                학습
+                                열기
                               </Button>
-                              <IconButton
-                                size="small"
-                                color={isSavedMode ? 'secondary' : 'default'}
-                                onClick={() => updatePlaylist(pl.id, { mode: isSavedMode ? 'full' : 'saved' })}
-                                title={isSavedMode ? '저장 문장 묶음 → 전체 영상 묶음으로 전환' : '전체 영상 묶음 → 저장 문장 묶음으로 전환'}
-                              >
-                                <Bookmark sx={{ fontSize: 16 }} />
-                              </IconButton>
-                              <IconButton
-                                size="small"
-                                color={pl.sortMode === 'alpha' ? 'info' : 'default'}
-                                onClick={() => updatePlaylist(pl.id, { sortMode: pl.sortMode === 'alpha' ? 'manual' : 'alpha' })}
-                                title={pl.sortMode === 'alpha' ? '수동 순서로 전환' : '알파벳순으로 전환'}
-                              >
-                                <SortByAlpha sx={{ fontSize: 16 }} />
-                              </IconButton>
-                              <IconButton size="small" color="error" onClick={() => handleDeletePlaylist(pl.id)} title="삭제">
-                                <DeleteIcon sx={{ fontSize: 16 }} />
-                              </IconButton>
+                              {pendingDeletePlaylistIds.has(pl.id)
+                                ? <Button size="small" startIcon={<UndoIcon />} onClick={() => handleDeletePlaylist(pl.id)}>삭제 취소</Button>
+                                : <IconButton size="small" onClick={() => handleDeletePlaylist(pl.id)} aria-label={`${pl.name} 삭제`} title="삭제"><DeleteIcon fontSize="small" /></IconButton>}
                             </Box>
                           </Box>
                         </CardContent>
@@ -1526,7 +1429,8 @@ export const HomeScreen: React.FC = () => {
 
               {/* Saved Decks — derived from Drive SSOT */}
               {(() => {
-                const savedDeckItems: { id: string; title: string; sentenceCount: number; parentId?: string; reviewInterval: number; nextReviewDate: Date | null; reviewType: 'audio' | 'subdeck'; }[] = [];
+                const savedDeckItems: { id: string; title: string; sentenceCount: number; parentId?: string; reviewInterval: number; nextReviewDate: Date | null; reviewType: 'audio' | 'subdeck' | 'article'; }[] = articles.filter(a => a.savedAsDeck)
+                  .map(a => ({ id: a.id, title: a.title, sentenceCount: a.sentences.length, reviewInterval: a.reviewInterval || 0, nextReviewDate: a.nextReviewDate, reviewType: 'article' as const }));
                 audioArticles.forEach(aa => {
                   if (aa.savedAsDeck) {
                     savedDeckItems.push({ id: aa.id, title: aa.title, sentenceCount: (aa.kind === 'loaded' ? aa.sentences.length : aa.sentenceCount), reviewInterval: aa.reviewInterval || 0, nextReviewDate: aa.nextReviewDate, reviewType: 'audio' });
@@ -1542,11 +1446,11 @@ export const HomeScreen: React.FC = () => {
                 return (
                   <>
                     <Typography variant="subtitle1" sx={{ mb: 1, fontWeight: 600 }}>
-                      Saved Decks ({savedDeckItems.length})
+                      저장한 영상·대본 {savedDeckItems.length}
                     </Typography>
                     {savedDeckItems.length === 0 ? (
                       <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-                        Audio 탭에서 덱을 저장해보세요
+                        영상이나 대본의 메뉴에서 ‘저장함에 담기’를 누르면 여기에 모입니다
                       </Typography>
                     ) : (
                       <Box sx={{ mb: 3, display: 'flex', flexDirection: 'column', gap: 1 }}>
@@ -1559,29 +1463,29 @@ export const HomeScreen: React.FC = () => {
                               borderColor: deckDue ? 'error.main' : undefined,
                             }}>
                               <CardContent sx={{ py: 1, '&:last-child': { pb: 1 } }}>
-                                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                                  <Box>
+                                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 0.5 }}>
+                                  <Box sx={{ minWidth: 0 }}>
                                     <Typography variant="body2" sx={{ fontWeight: 500 }}>{deck.title}</Typography>
                                     <Typography variant="caption" color="text.secondary">
                                       {deck.sentenceCount}문장
-                                      {deck.nextReviewDate && ` · 복습: ${new Date(deck.nextReviewDate).toLocaleDateString()}`}
+                                      {deck.nextReviewDate && ` · ${reviewText(deck.nextReviewDate)}`}
                                     </Typography>
                                   </Box>
                                   <Box sx={{ display: 'flex', gap: 0.5, alignItems: 'center' }}>
                                     <Button size="small" color="primary" onClick={() => {
                                       if (sd) navigate(`/learn-audio/${deck.parentId}?start=${sd.startIndex}&end=${sd.endIndex}`);
-                                      else navigate(`/learn-audio/${deck.id}`);
+                                      else navigate(`/${deck.reviewType === 'article' ? 'learn' : 'learn-audio'}/${deck.id}`);
                                     }}>학습</Button>
-                                    <Button size="small" variant="outlined" onClick={() => cycleReviewInterval(deck.reviewType, deck.id)}>
-                                      {deck.reviewInterval}일
+                                    <Button size="small" variant="outlined" onClick={e => setIntervalMenu({ type: deck.reviewType, id: deck.id, anchor: e.currentTarget, current: deck.reviewInterval })}>
+                                      복습 {intervalText(deck.reviewInterval)}
                                     </Button>
-                                    <IconButton size="small" color="success" onClick={() => markReviewDone(deck.reviewType, deck.id)} title="복습 완료">
-                                      <DoneAllIcon sx={{ fontSize: 14 }} />
-                                    </IconButton>
-                                    {deckDue && <Chip label="복습 필요" size="small" color="error" variant="filled" />}
-                                    <IconButton size="small" color="primary" onClick={() => handleToggleSaveDeck(deck.id, deck.title, deck.sentenceCount, deck.parentId)} title="저장 해제">
-                                      <Bookmark sx={{ fontSize: 16 }} />
-                                    </IconButton>
+                                    {deckDue && <Button size="small" color="success" startIcon={<DoneAllIcon />} onClick={() => void finishReview(deck.reviewType, deck.id, deck.reviewInterval)}>복습 완료</Button>}
+                                    <Tooltip title="저장함에서 빼기">
+                                      <IconButton size="small" color="primary" aria-label="저장함에서 빼기" onClick={() => {
+                                        if (deck.reviewType === 'article') void patchScript(deck.id, () => ({ savedAsDeck: false }));
+                                        else handleToggleSaveDeck(deck.id, deck.title, deck.sentenceCount, deck.parentId);
+                                      }}><Bookmark fontSize="small" /></IconButton>
+                                    </Tooltip>
                                   </Box>
                                 </Box>
                               </CardContent>
@@ -1596,123 +1500,151 @@ export const HomeScreen: React.FC = () => {
 
               {/* Saved Sentences — grouped by deck */}
               <Typography variant="subtitle1" sx={{ mb: 1, fontWeight: 600 }}>
-                Saved Sentences ({audioArticles.reduce((n, aa) => n + (aa.savedSentenceIndices?.length || 0), 0)})
+                저장한 문장 {allSavedKeys.length}
               </Typography>
-              {audioArticles.reduce((n, aa) => n + (aa.savedSentenceIndices?.length || 0), 0) === 0 ? (
+              {savedGroups.length === 0 && (
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-                  단일 모드에서 문장을 저장해보세요
+                  학습 화면에서 ‘저장’을 누르면 그 문장이 여기에 모입니다
                 </Typography>
-              ) : (
-                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                  {(() => {
-                    // Drive SSOT(savedSentenceIndices) 기준으로 덱 구성.
-                    // Dexie 로컬 행은 문장 텍스트 표시용 — 스토어에 없는 아티클의 잔재 행은 렌더하지 않음.
-                    const groups = audioArticles
-                      .filter(aa => aa.savedSentenceIndices?.length)
-                      .map(aa => ({
-                        aa,
-                        indices: aa.savedSentenceIndices!,
-                        rows: savedSentences.filter(
-                          s => s.articleId === aa.id && aa.savedSentenceIndices!.includes(s.sentenceIndex),
-                        ),
-                      }));
-                    return groups.map(({ aa, indices, rows }) => {
-                      const articleId = aa.id;
-                      const title = aa.title;
-                      const sentences = rows;
-                      const sgReview = aa.savedSentenceReview;
-                      const sgDue = sgReview?.nextReviewDate ? new Date(sgReview.nextReviewDate) <= new Date() : false;
-                      const sentenceIndices = indices;
-                      return (
-                      <Card key={articleId} variant="outlined" sx={{
-                        border: sgDue ? 2 : undefined,
-                        borderColor: sgDue ? 'error.main' : undefined,
-                      }}>
-                        <CardContent sx={{ pb: 1 }}>
-                          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1, flexWrap: 'wrap', gap: 0.5 }}>
-                            <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
-                              {title} ({sentenceIndices.length}문장)
-                            </Typography>
-                            <Box sx={{ display: 'flex', gap: 0.5, alignItems: 'center' }}>
-                              <Button
-                                size="small"
-                                color="primary"
-                                onClick={() => navigate(`/learn-audio/${articleId}?sentences=${sentenceIndices.join(',')}`)}
-                              >
-                                학습
-                              </Button>
-                              <Button size="small" variant="outlined" onClick={() => cycleReviewInterval('saved-sentences', articleId)}>
-                                {sgReview?.reviewInterval || 0}일
-                              </Button>
-                              <IconButton size="small" color="success" onClick={() => markReviewDone('saved-sentences', articleId)} title="복습 완료">
-                                <DoneAllIcon sx={{ fontSize: 16 }} />
-                              </IconButton>
-                              {sgReview?.nextReviewDate && (
-                                <Chip
-                                  label={sgDue ? '복습 필요' : `${new Date(sgReview.nextReviewDate).toLocaleDateString()}`}
-                                  size="small"
-                                  color={sgDue ? 'error' : 'default'}
-                                  variant={sgDue ? 'filled' : 'outlined'}
-                                />
-                              )}
-                            </Box>
-                          </Box>
-                          {sentences
-                            .sort((a, b) => a.sentenceIndex - b.sentenceIndex)
-                            .map((sentence) => (
-                            <Box
-                              key={sentence.id}
-                              sx={{
-                                display: 'flex',
-                                alignItems: 'flex-start',
-                                gap: 1,
-                                py: 0.5,
-                                borderBottom: '1px solid',
-                                borderColor: 'divider',
-                                '&:last-child': { borderBottom: 0 },
-                                opacity: pendingUnsaveSentences.has(sentence.id) ? 0.4 : (savedManagementMode && selectedSentences.has(sentence.id) ? 1 : undefined),
-                                textDecoration: pendingUnsaveSentences.has(sentence.id) ? 'line-through' : undefined,
-                                bgcolor: savedManagementMode && selectedSentences.has(sentence.id) ? 'action.selected' : undefined,
-                              }}
-                            >
-                              {savedManagementMode && (
-                                <IconButton size="small" onClick={() => toggleSentenceSelection(sentence.id)} sx={{ mt: -0.5 }}>
-                                  {selectedSentences.has(sentence.id) ? <CheckBox color="primary" fontSize="small" /> : <CheckBoxOutlineBlank fontSize="small" />}
-                                </IconButton>
-                              )}
-                              <Typography variant="caption" color="text.secondary" sx={{ minWidth: 24, mt: 0.3 }}>
-                                {sentence.sentenceIndex}
-                              </Typography>
-                              <Typography variant="body2" sx={{ flex: 1 }}>
-                                {sentence.text}
-                              </Typography>
-                              {!savedManagementMode && (
-                                <IconButton
-                                  size="small"
-                                  color={pendingUnsaveSentences.has(sentence.id) ? 'default' : 'primary'}
-                                  onClick={() => handleToggleSavedSentence(sentence)}
-                                  title={pendingUnsaveSentences.has(sentence.id) ? '저장 해제 취소' : '저장 해제'}
-                                >
-                                  {pendingUnsaveSentences.has(sentence.id) ? <BookmarkBorder sx={{ fontSize: 16 }} /> : <Bookmark sx={{ fontSize: 16 }} />}
-                                </IconButton>
-                              )}
-                            </Box>
-                          ))}
-                          {sentenceIndices.length > sentences.length && (
-                            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', pt: 0.5 }}>
-                              외 {sentenceIndices.length - sentences.length}문장 — 텍스트는 학습 화면에서 표시
-                            </Typography>
-                          )}
-                        </CardContent>
-                      </Card>
-                    );});
-                  })()}
-                </Box>
               )}
+              {savedGroups.map(g => {
+                const path = g.kind === 'audio' ? '/learn-audio' : '/learn';
+                return (
+                  <Card key={g.id} variant="outlined" sx={{ mb: 2, borderColor: isDue(g.next) ? 'error.main' : undefined }}>
+                    <CardContent sx={{ '&:last-child': { pb: 1 } }}>
+                      <Typography variant="subtitle2">{g.title}</Typography>
+                      <Typography variant="caption" color={isDue(g.next) ? 'error' : 'text.secondary'}>
+                        {[`${g.indices.length}문장`, reviewText(g.next)].filter(Boolean).join(' · ')}
+                      </Typography>
+                      <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', my: 0.5 }}>
+                        <Button size="small" variant="contained" onClick={() => navigate(`${path}/${g.id}?sentences=${g.indices.join(',')}`)}>모아서 학습</Button>
+                        <Button size="small" variant="outlined" onClick={e => setIntervalMenu({ type: g.reviewType, id: g.id, anchor: e.currentTarget, current: g.interval })}>복습 {intervalText(g.interval)}</Button>
+                        {isDue(g.next) && <Button size="small" color="success" startIcon={<DoneAllIcon />} onClick={() => void finishReview(g.reviewType, g.id, g.interval)}>복습 완료</Button>}
+                      </Box>
+                      {g.indices.map(i => {
+                        const key = `${g.id}-${i}`;
+                        const line = g.textOf(i);
+                        return (
+                          <Box key={key} sx={{ display: 'flex', alignItems: 'center', borderTop: 1, borderColor: 'divider' }}>
+                            {savedManagementMode && (
+                              <IconButton onClick={() => toggleSentenceSelection(key)} aria-label={`${i}번 문장 선택`} aria-pressed={selectedSentences.has(key)}>
+                                {selectedSentences.has(key) ? <CheckBox color="primary" /> : <CheckBoxOutlineBlank />}
+                              </IconButton>
+                            )}
+                            <ListItemButton onClick={() => (savedManagementMode ? toggleSentenceSelection(key) : navigate(`${path}/${g.id}?sentence=${i}`))} sx={{ px: 1 }}>
+                              <ListItemText primary={line?.text ?? '문장을 불러오는 중입니다'} secondary={line?.memo} />
+                            </ListItemButton>
+                            {!savedManagementMode && (
+                              <Tooltip title="저장함에서 빼기">
+                                <IconButton color="primary" aria-label="저장함에서 빼기" onClick={() => void unsaveSentences(new Set([key]))}><Bookmark /></IconButton>
+                              </Tooltip>
+                            )}
+                          </Box>
+                        );
+                      })}
+                    </CardContent>
+                  </Card>
+                );
+              })}
             </>
           )}
         </>
       )}
+
+      <ScriptDialog
+        open={!!scriptDialog}
+        article={scriptDialog?.article}
+        initialSource={scriptDialog?.source}
+        onClose={() => setScriptDialog(null)}
+        onSaved={handleScriptSaved}
+      />
+
+      <Menu open={!!rowMenu && !!(menuAudio || menuScript || menuSubDeck)} anchorEl={rowMenu?.anchor} onClose={closeRowMenu}>
+        {menuAudio && [
+          <MenuItem key="deck" onClick={() => { handleToggleSaveDeck(menuAudio.id, menuAudio.title, 0); closeRowMenu(); }}>
+            <ListItemIcon>{savedDeckIds.has(menuAudio.id) ? <Bookmark fontSize="small" /> : <BookmarkBorder fontSize="small" />}</ListItemIcon>
+            {savedDeckIds.has(menuAudio.id) ? '저장함에서 빼기' : '저장함에 담기'}
+          </MenuItem>,
+          <MenuItem key="star" onClick={() => { toggleStarArticle(menuAudio.id); closeRowMenu(); }}>
+            <ListItemIcon>{menuAudio.starred ? <StarIcon fontSize="small" /> : <StarBorderIcon fontSize="small" />}</ListItemIcon>
+            {menuAudio.starred ? '맨 위 고정 풀기' : '맨 위에 고정'}
+          </MenuItem>,
+          <MenuItem key="interval" onClick={() => { setIntervalMenu({ type: 'audio', id: menuAudio.id, anchor: rowMenu!.anchor, current: menuAudio.reviewInterval || 0 }); closeRowMenu(); }}>
+            <ListItemIcon><IntervalIcon fontSize="small" /></ListItemIcon>
+            <ListItemText primary={`복습 주기: ${intervalText(menuAudio.reviewInterval)}`} />
+          </MenuItem>,
+          <MenuItem key="done" onClick={() => { void finishReview('audio', menuAudio.id, menuAudio.reviewInterval); closeRowMenu(); }}>
+            <ListItemIcon><DoneAllIcon fontSize="small" /></ListItemIcon>복습 완료
+          </MenuItem>,
+          <Divider key="d1" />,
+          <MenuItem key="rename" onClick={() => { setEditingTitleId(menuAudio.id); setEditingTitleValue(menuAudio.title); closeRowMenu(); }}>
+            <ListItemIcon><RenameIcon fontSize="small" /></ListItemIcon>제목 바꾸기
+          </MenuItem>,
+          <MenuItem key="edit" onClick={() => navigate(`/edit-timestamps/${menuAudio.id}`)}>
+            <ListItemIcon><EditIcon fontSize="small" /></ListItemIcon>문장·시간 고치기
+          </MenuItem>,
+          <MenuItem key="source" onClick={() => { setEditSourceId(menuAudio.id); setEditSourceValue(menuAudio.source || ''); closeRowMenu(); }}>
+            <ListItemIcon><LinkIcon fontSize="small" /></ListItemIcon>{menuAudio.source ? '유튜브 주소 바꾸기' : '유튜브 주소 넣기'}
+          </MenuItem>,
+          <Divider key="d2" />,
+          <MenuItem key="delete" sx={{ color: 'error.main' }} onClick={() => { void handleDeleteAudioArticle(menuAudio.id); closeRowMenu(); }}>
+            <ListItemIcon><DeleteIcon fontSize="small" color="error" /></ListItemIcon>삭제
+          </MenuItem>,
+        ]}
+        {menuScript && [
+          <MenuItem key="deck" onClick={() => { void patchScript(menuScript.id, a => ({ savedAsDeck: !a.savedAsDeck })); closeRowMenu(); }}>
+            <ListItemIcon>{menuScript.savedAsDeck ? <Bookmark fontSize="small" /> : <BookmarkBorder fontSize="small" />}</ListItemIcon>
+            {menuScript.savedAsDeck ? '저장함에서 빼기' : '저장함에 담기'}
+          </MenuItem>,
+          <MenuItem key="edit" onClick={() => { setScriptDialog({ article: menuScript }); closeRowMenu(); }}>
+            <ListItemIcon><EditIcon fontSize="small" /></ListItemIcon>제목·내용 고치기
+          </MenuItem>,
+          <MenuItem key="interval" onClick={() => { setIntervalMenu({ type: 'article', id: menuScript.id, anchor: rowMenu!.anchor, current: menuScript.reviewInterval || 0 }); closeRowMenu(); }}>
+            <ListItemIcon><IntervalIcon fontSize="small" /></ListItemIcon>
+            <ListItemText primary={`복습 주기: ${intervalText(menuScript.reviewInterval)}`} />
+          </MenuItem>,
+          <MenuItem key="done" onClick={() => { void finishReview('article', menuScript.id, menuScript.reviewInterval); closeRowMenu(); }}>
+            <ListItemIcon><DoneAllIcon fontSize="small" /></ListItemIcon>복습 완료
+          </MenuItem>,
+          <Divider key="d" />,
+          <MenuItem key="delete" sx={{ color: 'error.main' }} onClick={() => { closeRowMenu(); void deleteScripts([menuScript.id]); }}>
+            <ListItemIcon><DeleteIcon fontSize="small" color="error" /></ListItemIcon>삭제
+          </MenuItem>,
+        ]}
+        {menuSubDeck && [
+          <MenuItem key="deck" onClick={() => { handleToggleSaveDeck(menuSubDeck.id, menuSubDeck.title, 0, menuSubDeck.parentId); closeRowMenu(); }}>
+            <ListItemIcon>{savedDeckIds.has(menuSubDeck.id) ? <Bookmark fontSize="small" /> : <BookmarkBorder fontSize="small" />}</ListItemIcon>
+            {savedDeckIds.has(menuSubDeck.id) ? '저장함에서 빼기' : '저장함에 담기'}
+          </MenuItem>,
+          <MenuItem key="interval" onClick={() => { setIntervalMenu({ type: 'subdeck', id: menuSubDeck.id, anchor: rowMenu!.anchor, current: menuSubDeck.reviewInterval || 0 }); closeRowMenu(); }}>
+            <ListItemIcon><IntervalIcon fontSize="small" /></ListItemIcon>
+            <ListItemText primary={`복습 주기: ${intervalText(menuSubDeck.reviewInterval)}`} />
+          </MenuItem>,
+          <MenuItem key="done" onClick={() => { void finishReview('subdeck', menuSubDeck.id, menuSubDeck.reviewInterval); closeRowMenu(); }}>
+            <ListItemIcon><DoneAllIcon fontSize="small" /></ListItemIcon>복습 완료
+          </MenuItem>,
+          <MenuItem key="delete" sx={{ color: 'error.main' }} onClick={() => { void deleteSubDeck(menuSubDeck.id); closeRowMenu(); }}>
+            <ListItemIcon><DeleteIcon fontSize="small" color="error" /></ListItemIcon>삭제
+          </MenuItem>,
+        ]}
+      </Menu>
+
+      <Snackbar open={!!notice} autoHideDuration={6000} onClose={(_, r) => r !== 'clickaway' && setNotice('')} message={<span style={{ whiteSpace: 'pre-line' }}>{notice}</span>} />
+      <Snackbar
+        open={!!undo}
+        autoHideDuration={10000}
+        onClose={(_, r) => r !== 'clickaway' && setUndo(null)}
+        message={undo?.message}
+        action={<Button color="inherit" size="small" onClick={() => { void undo?.run(); setUndo(null); }}>되돌리기</Button>}
+      />
+
+      <Menu open={!!intervalMenu} anchorEl={intervalMenu?.anchor} onClose={() => setIntervalMenu(null)}>
+        {localDB.reviewIntervals.map(n => (
+          <MenuItem key={n} selected={n === intervalMenu?.current} onClick={() => { if (intervalMenu) void setReview(intervalMenu.type, intervalMenu.id, n); setIntervalMenu(null); }}>
+            {n ? `${n}일 뒤에 복습` : '복습 안 함'}
+          </MenuItem>
+        ))}
+      </Menu>
 
       {/* Fetch Mode Selection Dialog */}
       <Dialog
@@ -1721,7 +1653,7 @@ export const HomeScreen: React.FC = () => {
         maxWidth="sm"
         fullWidth
       >
-        <DialogTitle>불러오기 모드 선택</DialogTitle>
+        <DialogTitle>Google Sheets에서 가져오기</DialogTitle>
         <DialogContent>
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, mt: 2 }}>
             <Button
@@ -1733,9 +1665,9 @@ export const HomeScreen: React.FC = () => {
               fullWidth
             >
               <Box sx={{ textAlign: 'left', width: '100%' }}>
-                <Typography variant="subtitle1">Full Refresh</Typography>
+                <Typography variant="subtitle1">모두 새로 받기</Typography>
                 <Typography variant="body2" color="text.secondary">
-                  기존 데이터를 모두 삭제하고 새로 불러옵니다
+                  같은 시트에서 가져온 대본을 지우고 다시 받습니다. 복습 기록도 지워집니다.
                 </Typography>
               </Box>
             </Button>
@@ -1748,9 +1680,9 @@ export const HomeScreen: React.FC = () => {
               fullWidth
             >
               <Box sx={{ textAlign: 'left', width: '100%' }}>
-                <Typography variant="subtitle1">Upsert</Typography>
+                <Typography variant="subtitle1">바뀐 것만 반영 (권장)</Typography>
                 <Typography variant="body2" color="text.secondary">
-                  탭명+No가 동일하면 업데이트, 없으면 추가합니다
+                  번호가 같은 대본은 내용만 고치고, 없는 대본은 추가합니다. 복습 기록은 유지됩니다.
                 </Typography>
               </Box>
             </Button>
@@ -1770,10 +1702,28 @@ export const HomeScreen: React.FC = () => {
         maxWidth="sm"
         fullWidth
       >
-        <DialogTitle>Audio Article 업로드</DialogTitle>
+        <DialogTitle>영상 추가</DialogTitle>
         <DialogContent>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 2, mt: 1 }}>
-            단일 폴더 또는 여러 폴더가 들어있는 상위 폴더를 선택하세요.
+          <TextField
+            fullWidth
+            autoFocus={!folderUpload}
+            label="유튜브 링크"
+            placeholder="https://www.youtube.com/watch?v=..."
+            value={videoLink}
+            onChange={e => setVideoLink(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter' && youtubeId(videoLink)) openLinkAsScript(); }}
+            error={!!videoLink.trim() && !youtubeId(videoLink)}
+            helperText={videoLink.trim() && !youtubeId(videoLink) ? '유튜브 영상 링크가 아닙니다. 영상 주소를 확인해 주세요.' : '다음 화면에서 영상의 스크립트를 붙여넣으면 문장별로 듣고 따라 할 수 있습니다. 소리는 읽어 주는 음성으로 나옵니다.'}
+            sx={{ mt: 1 }}
+          />
+          <Button variant="contained" onClick={openLinkAsScript} disabled={!youtubeId(videoLink)} sx={{ mt: 1.5 }}>다음</Button>
+          <Divider sx={{ my: 2 }} />
+          <Button size="small" color="inherit" onClick={() => setFolderUpload(!folderUpload)} aria-expanded={folderUpload}>
+            {folderUpload ? '음성 폴더 올리기 접기' : '음성 폴더가 있다면 (고급)'}
+          </Button>
+          {folderUpload && <>
+          <Typography variant="body2" color="text.secondary" sx={{ my: 1 }}>
+            음성(mp3)과 문장 시간 정보(json)가 함께 들어 있는 폴더를 고르세요. 여러 영상 폴더가 든 상위 폴더도 됩니다.
           </Typography>
           <Box sx={{ mt: 1 }}>
             <Button
@@ -1790,7 +1740,7 @@ export const HomeScreen: React.FC = () => {
                   ? `📁 ${uploadMp3File.name} + ${[uploadVariantFiles.vtt && 'VTT', uploadVariantFiles.whisperx && 'whisperX', uploadVariantFiles.legacy && 'json'].filter(Boolean).join('/')}`
                   : uploadMp3File
                     ? `MP3: ${uploadMp3File.name} (JSON 없음)`
-                    : '폴더 선택 (MP3 + sentences_*.json)'}
+                    : '폴더 고르기'}
               <input
                 type="file"
                 hidden
@@ -1840,7 +1790,7 @@ export const HomeScreen: React.FC = () => {
                   }
 
                   if (validFolders.length === 0) {
-                    alert('MP3 + sentences_*.json이 있는 폴더를 찾을 수 없습니다.');
+                    setNotice('이 폴더에는 음성(mp3)과 문장 시간 정보(sentences_VTT.json 등)가 함께 들어 있지 않습니다.');
                     return;
                   }
                   setMp3Backfill([]);
@@ -1929,11 +1879,10 @@ export const HomeScreen: React.FC = () => {
                 onChange={(e) => setUploadTitle(e.target.value)}
                 margin="normal"
                 placeholder="예: Statistical Rethinking Lecture B01"
-                autoFocus
               />
               <TextField
                 fullWidth
-                label="출처 (선택)"
+                label="유튜브 주소 (선택)"
                 value={uploadSource}
                 onChange={(e) => setUploadSource(e.target.value)}
                 margin="normal"
@@ -1941,6 +1890,7 @@ export const HomeScreen: React.FC = () => {
               />
             </>
           )}
+          </>}
         </DialogContent>
         <DialogActions>
           <Button onClick={() => { setUploadDialogOpen(false); setBatchMode(false); setBatchFolders([]); setMp3Backfill([]); setBatchProgress(''); }} disabled={isLoading}>취소</Button>
@@ -1958,7 +1908,7 @@ export const HomeScreen: React.FC = () => {
                 ? batchProgress || '업로드 중...'
                 : `${batchFolders.filter(f => !f.skip).length}개 업로드${batchFolders.filter(f => f.skip && f.files.meta).length > 0 ? ` + ${batchFolders.filter(f => f.skip && f.files.meta).length}개 태그 갱신` : ''}`}
             </Button>
-          ) : (
+          ) : folderUpload && (
             <Button
               onClick={handleUploadAudioArticle}
               variant="contained"
@@ -1980,17 +1930,21 @@ export const HomeScreen: React.FC = () => {
       >
         <DialogTitle>설정</DialogTitle>
         <DialogContent>
+          <Box sx={{ mt: 1 }}><TextSizeControl /></Box>
+          <Button size="small" color="inherit" onClick={() => setAdvancedSettings(v => !v)} aria-expanded={advancedSettings}>{advancedSettings ? '고급 설정 접기' : '고급 설정 (음성 키, Drive, 스프레드시트)'}</Button>
+          {advancedSettings && <>
           {/* Google Cloud TTS */}
-          <Typography variant="subtitle2" sx={{ mt: 1, mb: 1 }}>Google Cloud TTS</Typography>
+          <Typography variant="subtitle2" sx={{ mt: 1 }}>대본 읽는 음성</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>기본 음성은 설정 없이 쓸 수 있습니다. 목소리와 속도는 대본 학습 화면에서 바꿉니다.</Typography>
           <TextField
             fullWidth
-            label="TTS API 키"
+            label="Google Cloud 음성 API 키 (선택)"
             type="password"
             value={ttsApiKey}
             onChange={(e) => setTtsApiKey(e.target.value)}
             placeholder="Google Cloud API 키"
             size="small"
-            helperText="Text 탭 음성 재생용"
+            helperText="더 자연스러운 음성을 원할 때만 넣으세요. 이 기기에만 저장됩니다."
           />
 
           {/* Google Drive Sync */}
@@ -2010,7 +1964,7 @@ export const HomeScreen: React.FC = () => {
             sx={{ mt: 1 }}
             onClick={async () => {
               const n = await localDB.clearMp3Cache();
-              alert(`오디오 캐시 ${n}개 비웠습니다. 다음 재생 시 Drive에서 실파일을 다시 받습니다.`);
+              setNotice(`오디오 캐시 ${n}개 비웠습니다. 다음 재생 시 Drive에서 실파일을 다시 받습니다.`);
             }}
           >
             오디오 캐시 비우기
@@ -2020,10 +1974,11 @@ export const HomeScreen: React.FC = () => {
           </Typography>
 
           {/* Google Sheets */}
-          <Typography variant="subtitle2" sx={{ mt: 3, mb: 1 }}>Google Sheets</Typography>
+          <Typography variant="subtitle2" sx={{ mt: 3, mb: 1 }}>Google Sheets에서 대본 가져오기 (선택)</Typography>
+          <Button variant="outlined" size="small" startIcon={<SheetIcon />} disabled={!googleSheetsConfig} onClick={() => { setSettingsDialogOpen(false); setCurrentTab(1); setFetchModeDialogOpen(true); }}>저장된 시트에서 가져오기</Button>
           <TextField
             fullWidth
-            label="Spreadsheet ID"
+            label="스프레드시트 ID"
             value={spreadsheetId}
             onChange={(e) => setSpreadsheetId(e.target.value)}
             margin="dense"
@@ -2034,7 +1989,7 @@ export const HomeScreen: React.FC = () => {
           <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start', mt: 1 }}>
             <TextField
               fullWidth
-              label="Range"
+              label="범위"
               value={range}
               onChange={(e) => setRange(e.target.value)}
               placeholder="Sheet1!A:E"
@@ -2068,22 +2023,21 @@ export const HomeScreen: React.FC = () => {
             label="첫 번째 행이 헤더입니다"
             sx={{ mt: 1 }}
           />
+          </>}
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setSettingsDialogOpen(false)}>취소</Button>
-          <Button onClick={handleSaveAllSettings} variant="contained">
-            저장
-          </Button>
+          <Button onClick={() => setSettingsDialogOpen(false)}>{advancedSettings ? '취소' : '닫기'}</Button>
+          {advancedSettings && <Button onClick={handleSaveAllSettings} variant="contained">저장</Button>}
         </DialogActions>
       </Dialog>
 
       {/* Source URL Edit Dialog */}
       <Dialog open={!!editSourceId} onClose={() => setEditSourceId(null)} maxWidth="sm" fullWidth>
-        <DialogTitle>출처 URL 편집</DialogTitle>
+        <DialogTitle>유튜브 주소</DialogTitle>
         <DialogContent>
           <TextField
             fullWidth
-            label="출처 URL"
+            label="유튜브 주소"
             value={editSourceValue}
             onChange={(e) => setEditSourceValue(e.target.value)}
             margin="normal"
@@ -2112,7 +2066,7 @@ export const HomeScreen: React.FC = () => {
         const editingPl = playlists.find(p => p.id === editingPlaylistId) || null;
         const plSearchQ = plSearch.trim().toLowerCase();
         const candidates = editingPl
-          ? [...audioArticles]
+          ? [...allItems]
               .sort((a, b) => a.title.localeCompare(b.title))
               .filter(a => !editingPl.articleIds.includes(a.id))
               .filter(a => !plSearchQ || a.title.toLowerCase().includes(plSearchQ))
@@ -2122,7 +2076,7 @@ export const HomeScreen: React.FC = () => {
           if (e.shiftKey && addAnchorId) {
             // 범위 기준 = 현재 검색 필터가 적용된 정렬 목록 — 필터에 안 보이는 항목은 포함 안 함.
             // anchor는 방금 추가돼 candidates(미포함만)에선 빠지므로, 필터만 적용한 base로 계산.
-            const rangeBase = [...audioArticles]
+            const rangeBase = [...allItems]
               .sort((a, b) => a.title.localeCompare(b.title))
               .filter(a => !plSearchQ || a.title.toLowerCase().includes(plSearchQ))
               .map(a => a.id);
@@ -2144,20 +2098,26 @@ export const HomeScreen: React.FC = () => {
           <Dialog open={!!editingPl} onClose={() => setEditingPlaylistId(null)} maxWidth="sm" fullWidth>
             {editingPl && (
               <>
-                <DialogTitle sx={{ pb: 1 }}>{editingPl.name} — 학습 / 편집</DialogTitle>
+                <DialogTitle sx={{ pb: 1 }}>{editingPl.name}</DialogTitle>
                 <DialogContent dividers>
                   <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
-                    포함된 영상 ({editingPl.articleIds.length})
-                    <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>
-                      클릭 = 학습 시작
-                    </Typography>
-                    {editingPl.sortMode === 'alpha' && ' · 알파벳순 정렬 중 (순서 변경은 수동 모드에서)'}
+                    담은 항목 {orderedItems(editingPl, allItems).length} · 누르면 학습을 시작합니다
                   </Typography>
-                  {editingPl.articleIds.length === 0 ? (
-                    <Typography variant="body2" color="text.secondary">아래 목록에서 영상을 추가하세요</Typography>
+                  <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', my: 1 }}>
+                    <ToggleButtonGroup size="small" exclusive value={editingPl.mode === 'saved' ? 'saved' : 'full'} aria-label="학습할 문장" onChange={(_, v) => v && updatePlaylist(editingPl.id, { mode: v })}>
+                      <ToggleButton value="full">전체 문장</ToggleButton>
+                      <ToggleButton value="saved">저장한 문장만</ToggleButton>
+                    </ToggleButtonGroup>
+                    <ToggleButtonGroup size="small" exclusive value={editingPl.sortMode} aria-label="순서" onChange={(_, v) => v && updatePlaylist(editingPl.id, { sortMode: v })}>
+                      <ToggleButton value="manual">직접 정한 순서</ToggleButton>
+                      <ToggleButton value="alpha">이름순</ToggleButton>
+                    </ToggleButtonGroup>
+                  </Box>
+                  {orderedItems(editingPl, allItems).length === 0 ? (
+                    <Typography variant="body2" color="text.secondary">아래 목록에서 영상이나 대본을 담으세요</Typography>
                   ) : (
                     <List dense disablePadding sx={{ maxHeight: 320, overflowY: 'auto' }}>
-                      {(editingPl.sortMode === 'alpha' ? playlistOrderedIds(editingPl) : editingPl.articleIds).map((aid, i, arr) => (
+                      {orderedItems(editingPl, allItems).map((item, i, arr) => { const aid = item.id; return (
                         <ListItem
                           key={aid}
                           disablePadding
@@ -2174,26 +2134,22 @@ export const HomeScreen: React.FC = () => {
                             sx={{ py: 0.25, minWidth: 0 }}
                             selected={aid === editingPl.lastArticleId}
                             onClick={() => {
-                              // saved 모드: 저장 문장 덱으로 진입 (플레이리스트 체인과 동일 규칙)
-                              const a = audioArticles.find(x => x.id === aid);
-                              const savedParam = editingPl.mode === 'saved' && a?.savedSentenceIndices?.length
-                                ? `&sentences=${a.savedSentenceIndices.join(',')}`
-                                : '';
-                              navigate(`/learn-audio/${aid}?playlist=${editingPl.id}${savedParam}`);
+                              navigate(itemPath(item, editingPl));
                             }}
                           >
                             <ListItemText
-                              primary={`${i + 1}. ${playlistTitleOf(aid)}${aid === editingPl.lastArticleId ? ' ·▶ 최근' : ''}`}
+                              primary={`${i + 1}. ${item.title}`}
+                              secondary={[kindLabel(item), aid === editingPl.lastArticleId && '최근 학습'].filter(Boolean).join(' · ')}
                               primaryTypographyProps={{ variant: 'body2', noWrap: true }}
                             />
                           </ListItemButton>
                           <Box sx={{ display: 'flex', flexShrink: 0 }}>
                             {editingPl.sortMode === 'manual' && (
                               <>
-                                <IconButton size="small" disabled={i === 0} onClick={() => movePlaylistItem(editingPl, i, -1)}>
+                                <IconButton size="small" disabled={i === 0} aria-label="위로" onClick={() => movePlaylistItem(editingPl, aid, arr[i - 1].id)}>
                                   <ArrowUpward sx={{ fontSize: 14 }} />
                                 </IconButton>
-                                <IconButton size="small" disabled={i === arr.length - 1} onClick={() => movePlaylistItem(editingPl, i, 1)}>
+                                <IconButton size="small" disabled={i === arr.length - 1} aria-label="아래로" onClick={() => movePlaylistItem(editingPl, aid, arr[i + 1].id)}>
                                   <ArrowDownward sx={{ fontSize: 14 }} />
                                 </IconButton>
                               </>
@@ -2202,21 +2158,22 @@ export const HomeScreen: React.FC = () => {
                               size="small"
                               color="error"
                               onClick={() => updatePlaylist(editingPl.id, { articleIds: editingPl.articleIds.filter(x => x !== aid) })}
-                              title="플레이리스트에서 제거"
+                              title="재생목록에서 빼기"
+                              aria-label="재생목록에서 빼기"
                             >
                               <CloseIcon sx={{ fontSize: 14 }} />
                             </IconButton>
                           </Box>
                         </ListItem>
-                      ))}
+                      ); })}
                     </List>
                   )}
 
                   <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mt: 2, mb: 0.5 }}>
                     <Typography variant="subtitle2">
-                      추가 가능한 영상 ({candidates.length})
-                      <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>
-                        클릭 후 Shift+클릭 = 범위 추가
+                      담을 수 있는 영상·대본 {candidates.length}
+                      <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1, display: 'none', '@media (hover: hover) and (pointer: fine)': { display: 'inline' } }}>
+                        Shift+클릭: 여러 개 한 번에
                       </Typography>
                     </Typography>
                     <Button
@@ -2224,7 +2181,7 @@ export const HomeScreen: React.FC = () => {
                       disabled={candidates.length === 0}
                       onClick={() => updatePlaylist(editingPl.id, { articleIds: [...editingPl.articleIds, ...candidates.map(c => c.id)] })}
                     >
-                      전체 추가
+                      모두 담기
                     </Button>
                   </Box>
                   <TextField
@@ -2272,7 +2229,7 @@ export const HomeScreen: React.FC = () => {
                           onClick={(e) => handleAddClick(e, a.id)}
                         >
                           <AddIcon sx={{ fontSize: 16, mr: 1, flexShrink: 0 }} />
-                          <ListItemText primary={a.title} primaryTypographyProps={{ variant: 'body2', noWrap: true }} />
+                          <ListItemText primary={a.title} secondary={kindLabel(a)} primaryTypographyProps={{ variant: 'body2', noWrap: true }} />
                         </ListItemButton>
                       </ListItem>
                     ))}

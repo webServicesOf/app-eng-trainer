@@ -23,11 +23,12 @@ npm start
 
 - **단어 단위 오디오 Seek**: MP3를 문장/단어 단위로 탐색, 실시간 단어 하이라이트 (WebAudio API)
 - **YouTube 실시간 싱크**: source URL이 있는 아티클은 YouTube IFrame 임베드 + 100ms 폴링으로 문장/단어 동기화
-- **Blind 모드**: 재생 중 활성 단어만 표시, 나머지 블러 처리
+- **대본 학습**: 영상 없이 영어 글만 붙여넣어 듣고 따라 말하기 (로그인 불필요)
+- **Blind 모드**: 글자를 가리고 듣기, 재생 중 읽는 단어만 글자 표시
 - **Spaced Repetition**: 아티클별 reviewInterval / nextReviewDate 기반 복습 관리
 - **Lazy Loading**: `index.json` 매니페스트로 앱 시작 시 1회 다운로드 → 개별 아티클은 on-demand 로드
-- **Dirty Tracking**: 변경 사항 자동 감지, 명시적 Save로 Drive 동기화
-- **문장 숨기기/저장**: 개별 문장 hidden 토글, 저장 문장 별도 화면
+- **자동 저장**: 변경 사항을 감지해 1초 뒤 Drive에 저장 (삭제만 확정 절차)
+- **문장 숨기기/저장**: 개별 문장 hidden 토글, 저장한 문장은 저장함에서 모아 학습
 - **타임스탬프 편집기**: wavesurfer.js 파형으로 문장 경계 수정
 
 ## yt2mp3 파이프라인
@@ -46,7 +47,7 @@ YouTube URL → yt-dlp → MP3 → WhisperX → sentences.json (단어별 타임
 
 - **State**: Zustand 5 (`appStore.ts`) — audioArticles, subDecks, OAuth, dirty tracking
 - **Data Layer**: Google Drive (`eng-trainer/data/`) SSOT + IndexedDB MP3 캐시
-- **Data Flow**: `index.json` 로드 → on-demand `loadFullArticle()` → 학습 → dirty mark → Save → Drive 동기화
+- **Data Flow**: `index.json` 로드 → on-demand `loadFullArticle()` → 학습 → dirty mark → 자동 저장 → Drive 동기화
 
 ## 프로젝트 구조
 
@@ -55,12 +56,12 @@ src/
 ├── screens/
 │   ├── HomeScreen.tsx              # 덱 목록, 업로드, 복습 관리
 │   ├── AudioLearningScreen.tsx     # 오디오 학습 (단어 하이라이트 + YouTube 싱크)
-│   ├── SentenceLearningScreen.tsx  # 텍스트 기반 학습 (legacy)
+│   ├── SentenceLearningScreen.tsx  # 대본 학습 (글만으로)
 │   ├── TimestampEditorScreen.tsx   # wavesurfer 타임스탬프 편집기
 │   └── SavedSentencesScreen.tsx    # 저장된 문장 목록
 ├── services/
 │   ├── googleDriveService.ts       # Drive CRUD, index 관리, self-healing rebuild
-│   ├── audioSeekService.ts         # WebAudio 재생, 문장/단어 seek, 재생속도
+│   ├── audioSeekService.ts         # WebAudio 재생, 문장/단어 seek, 재생속도(음높이 유지)
 │   ├── database.ts                 # IndexedDB (Dexie) MP3 캐시
 │   ├── googleSheetsService.ts      # Google Sheets 연동 (legacy)
 │   └── googleCloudTtsService.ts    # Cloud TTS (legacy)

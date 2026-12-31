@@ -73,6 +73,22 @@ export class LocalDatabaseService {
   }
 
   async saveArticle(article: Article): Promise<void> {
+    await db.articles.put({ ...article, updatedAt: Date.now() });
+  }
+
+  /** 최신 저장본을 읽어 일부만 고친다 — 같은 대본을 두 탭에서 열어도 서로의 변경을 덮지 않는다 */
+  async patchArticle(id: string, change: (a: Article) => Partial<Article>): Promise<Article | undefined> {
+    return db.transaction('rw', db.articles, async () => {
+      const current = await db.articles.get(id);
+      if (!current) return undefined;
+      const next = { ...current, ...change(current), updatedAt: Date.now() };
+      await db.articles.put(next);
+      return next;
+    });
+  }
+
+  /** Drive에서 받은 대본을 수정 시각 그대로 저장 (병합 전용) */
+  async putSyncedArticle(article: Article): Promise<void> {
     await db.articles.put(article);
   }
 
@@ -224,6 +240,7 @@ export class LocalDatabaseService {
 
   // Spaced repetition — fixed interval steps
   static readonly REVIEW_INTERVALS = [0, 1, 3, 7, 10, 30, 120];
+  readonly reviewIntervals = LocalDatabaseService.REVIEW_INTERVALS;
 
   /** Set review interval and compute nextReviewDate (for Text articles and SubDecks only) */
   async setReviewInterval(type: 'article' | 'subdeck', id: string, interval: number): Promise<void> {

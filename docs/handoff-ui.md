@@ -1,8 +1,8 @@
 # Handoff: UI 전면 통일 (고급 앱 포장)
 
-> 상태: 착수 전. 기능 코드와 독립적이라 언제든 시작 가능. 리스크 낮음.
+> 상태: `src/theme.ts`와 ThemeProvider 적용, 홈·두 학습 화면 정리 완료. 남은 일 = TimestampEditorScreen·SavedSentencesScreen sweep, 다크모드.
 
-## 현 상태 진단 (2026-07 기준)
+## 착수 전 진단 (2026-07 기준)
 
 - MUI 사용 중이나 `createTheme` / `ThemeProvider` **없음** — 전부 기본 테마.
 - inline `sx` 250여 개가 5개 스크린에 흩어짐 (HomeScreen 136, TimestampEditor 41, SentenceLearning 36, AudioLearning 32, SavedSentences 7).

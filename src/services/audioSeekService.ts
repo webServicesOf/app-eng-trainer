@@ -1,4 +1,5 @@
 import { SentenceEntry } from '../types';
+import { timeStretch } from '../utils/timeStretch';
 
 class AudioSeekService {
   private ctx: AudioContext | null = null;
@@ -188,16 +189,24 @@ class AudioSeekService {
 
   /** Core: play buffer from offset with sample-accurate seek.
    *  stopAt 지정 시 duration 예약으로 sample-accurate 정지 — rAF 폴링(≥16ms 지연)이
-   *  끝을 감지하기 전에 다음 문장 첫머리가 흘러나오는 겹침 방지. 폴링은 전환/콜백만 담당. */
+   *  끝을 감지하기 전에 다음 문장 첫머리가 흘러나오는 겹침 방지. 폴링은 전환/콜백만 담당.
+   *  배속은 playbackRate로 하지 않는다(목소리 높이가 같이 변함). 재생할 구간만 늘이거나 줄인 버퍼를 1배로 튼다. */
   private playFromOffset(offset: number, stopAt?: number): void {
     const ctx = this.ensureContext();
     if (!this.buffer) return;
 
     this.stopCurrentSource();
 
+    const end = stopAt != null && stopAt > 0 ? Math.min(stopAt, this.buffer.duration) : this.buffer.duration;
+    const duration = Math.max(0, end - offset); // 원본 기준 초
+    const clock = ctx.currentTime;
+    const began = performance.now();
+    const stretched = this._playbackRate === 1 ? null : this.stretch(ctx, this.buffer, offset, duration);
+    // 변환하는 동안 ctx.currentTime이 멈춰 보일 수 있어 걸린 시간을 더한다 — 빠뜨리면 위치가 앞서 문장 끝이 잘린다
+    const when = Math.max(ctx.currentTime, clock + (performance.now() - began) / 1000);
+
     const source = ctx.createBufferSource();
-    source.buffer = this.buffer;
-    source.playbackRate.value = this._playbackRate;
+    source.buffer = stretched ?? this.buffer;
     source.connect(ctx.destination);
 
     // Handle natural end of source
@@ -208,15 +217,24 @@ class AudioSeekService {
       }
     };
 
-    if (stopAt != null && stopAt > offset + 0.01) {
-      source.start(0, offset, stopAt - offset); // duration = 버퍼 콘텐츠 초 (배속 무관)
-    } else {
-      source.start(0, offset);
-    }
+    if (stretched) source.start(when);
+    else source.start(when, offset, duration);
     this.sourceNode = source;
     this.startOffset = offset;
-    this.startedAt = ctx.currentTime;
+    this.startedAt = when;
     this._isPlaying = true;
+  }
+
+  /** [offset, offset+duration) 구간을 현재 배속 길이로 바꾼 버퍼. 음높이는 그대로. 구간이 너무 짧으면 null. */
+  private stretch(ctx: AudioContext, buffer: AudioBuffer, offset: number, duration: number): AudioBuffer | null {
+    const from = Math.max(0, Math.round(offset * buffer.sampleRate));
+    const to = Math.round((offset + duration) * buffer.sampleRate);
+    const parts = Array.from({ length: buffer.numberOfChannels }, (_, ch) => buffer.getChannelData(ch).subarray(from, to));
+    const out = timeStretch(parts, buffer.sampleRate, this._playbackRate);
+    if (out[0].length === 0) return null;
+    const result = ctx.createBuffer(out.length, out[0].length, buffer.sampleRate);
+    out.forEach((data, ch) => result.getChannelData(ch).set(data));
+    return result;
   }
 
   /** Start playback with playId race protection + autoplay policy */
@@ -253,7 +271,7 @@ class AudioSeekService {
   /** Current playback position in buffer seconds, or null when not playing (for cursor tracking). */
   getPosition(): number | null {
     if (!this._isPlaying || !this.ctx) return null;
-    return this.startOffset + (this.ctx.currentTime - this.startedAt) * this._playbackRate;
+    return this.getCurrentTime();
   }
 
   playSentence(
@@ -347,9 +365,12 @@ class AudioSeekService {
   }
 
   setRate(rate: number): void {
+    if (rate === this._playbackRate) return;
+    const position = this.getCurrentTime(); // 바꾸기 전 배속으로 계산한 위치
     this._playbackRate = rate;
-    if (this.sourceNode) {
-      this.sourceNode.playbackRate.value = rate;
+    // 재생 중이면 그 자리에서 새 배속으로 이어 튼다 (문장·구간 상태는 그대로)
+    if (this._isPlaying && this.sourceNode) {
+      this.playFromOffset(position, this.targetEndTime > 0 ? this.targetEndTime : undefined);
     }
   }
 
@@ -365,7 +386,7 @@ class AudioSeekService {
     if (!this._isPlaying || !this.ctx) {
       return this.pausedOffset;
     }
-    return this.startOffset + (this.ctx.currentTime - this.startedAt) * this._playbackRate;
+    return this.startOffset + Math.max(0, this.ctx.currentTime - this.startedAt) * this._playbackRate;
   }
 
   dispose(): void {
